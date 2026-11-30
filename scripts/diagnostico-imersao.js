@@ -108,9 +108,10 @@ console.log(`  até 31/12: ${ate31.length} dias úteis → ${ate31.length * POR_
 // ---------- 1. abas dos blocos
 const abas = q(`SELECT uf, setor, COUNT(*) n FROM contatos_ativo WHERE COALESCE(origem, 'planilha') <> 'orgaos_novos' GROUP BY uf, setor`);
 const achar = (uf, nome) => abas.find((a) => a.uf === uf && a.setor === nome) || abas.find((a) => a.uf === uf && norm(a.setor) === norm(nome));
-// ordem do playbook (decisão do usuário): cada degrau com PR e SC
+// ordem do playbook (decisão do usuário): cada degrau com PR e SC. O 1º degrau
+// do playbook, FINANÇAS PM, NÃO tem aba na base (nem PR nem SC — confirmado em
+// produção, 2026-11-30): o bloco começa em TESOURARIA PM
 const PLAYBOOK = [
-  [["PR", "FINANÇAS PM"], ["SC", "FINANÇAS PM"]],
   [["PR", "TESOURARIA PM"], ["SC", "TESOURARIA PM"]],
   [["PR", "CONTABILIDADE PM"], ["SC", "CONTABILIDADE PM"]],
   [["PR", "TRIBUTAÇÃO"], ["SC", "PM TRIBUTAÇÃO"]],
@@ -169,9 +170,14 @@ for (const r of q(`SELECT DISTINCT contato_id c FROM ligacoes WHERE data_hora >=
 for (const r of q(`SELECT id c FROM contatos_ativo WHERE data_ultimo_contato >= ? AND data_ultimo_contato < ?`, d30, INICIO)) marcar(r.c, "registro");
 for (const r of q(`SELECT DISTINCT contato_id c FROM contatos_ativo_historico WHERE tipo = 'contato' AND registrado_em >= ?`, d30)) marcar(r.c, "registro");
 // números ligados nos últimos 30 dias (qualquer tipo): baixa em rota ou saída no CDR
-const numLigado = new Set();
-for (const r of q(`SELECT i.telefone t FROM rota_itens i JOIN rotas r ON r.id = i.rota_id WHERE r.data >= ? AND r.data < ? AND i.baixa_metodo IS NOT NULL AND i.telefone <> ''`, d30, INICIO)) { const k = chave(r.t); if (k) numLigado.add(k); }
-for (const r of q(`SELECT DISTINCT COALESCE(numero_externo, numero_b) n FROM ligacoes WHERE sentido = 'S' AND data_hora >= ?`, `${d30}T00:00:00`)) { const k = chave(r.n); if (k) numLigado.add(k); }
+// ... com a DATA da última ligação (para a janela de 15 dias e a simulação dia a dia)
+const ultima = new Map(); // número → última data (AAAA-MM-DD) antes do início
+const anotar = (t, d) => { const k = chave(t); if (k && d < INICIO && (!ultima.has(k) || ultima.get(k) < d)) ultima.set(k, d); };
+for (const r of q(`SELECT i.telefone t, r.data d FROM rota_itens i JOIN rotas r ON r.id = i.rota_id WHERE r.data >= ? AND r.data < ? AND i.baixa_metodo IS NOT NULL AND i.telefone <> ''`, d30, INICIO)) anotar(r.t, r.d);
+for (const r of q(`SELECT COALESCE(numero_externo, numero_b) n, MAX(substr(data_hora, 1, 10)) d FROM ligacoes WHERE sentido = 'S' AND data_hora >= ? GROUP BY 1`, `${d30}T00:00:00`)) anotar(r.n, r.d);
+// livre numa janela de N dias corridos (mesma conta de BLOQUEIO_DIAS): ligado em L bloqueia enquanto L >= D − N
+const livreEm = (k, dia, janela) => !janela || !ultima.has(k) || ultima.get(k) < somarDias(dia, -janela);
+const numLigado = new Set([...ultima.keys()]);
 
 function candidatos(setores) {
   if (!setores.length) return [];
@@ -192,17 +198,37 @@ function medir(cs, bloqTelefoneTipo = null) {
   const livres = v.filter(([, t]) => t.livres > 0);
   return {
     linhas: cs.length, telefones: tel.size, municipios: new Set(cs.map((c) => c.codigo)).size,
-    livres: livres.length, livresEstrito: livres.filter(([k]) => !numLigado.has(k)).length,
+    livres: livres.length, livres15: livres.filter(([k]) => livreEm(k, INICIO, 15)).length, livresEstrito: livres.filter(([k]) => livreEm(k, INICIO, 30)).length,
+    chaves: livres.map(([k]) => k),
     contatosLivres: v.reduce((s, [, t]) => s + t.livres, 0),
   };
 }
-const linhaTabela = (rot, m) => console.log(`  ${pad(rot, 12)}${num(m.municipios, 5)}${num(m.linhas, 7)}${num(m.telefones, 7)}${num(m.livres, 7)} = ${pad(dias(m.livres) + " d", 7)}${num(m.livresEstrito, 7)} = ${pad(dias(m.livresEstrito) + " d", 7)}${num(m.contatosLivres, 8)}`);
-const cabec = () => console.log(`  ${pad("", 12)} mun. linhas  tel.  livres (regra atual)  sem repetir nº 30d  contatos livres`);
+const linhaTabela = (rot, m) => console.log(`  ${pad(rot, 12)}${num(m.municipios, 5)}${num(m.linhas, 7)}${num(m.telefones, 7)}${num(m.livres, 7)} = ${pad(dias(m.livres) + " d", 7)}${num(m.livres15, 7)} = ${pad(dias(m.livres15) + " d", 7)}${num(m.livresEstrito, 7)} = ${pad(dias(m.livresEstrito) + " d", 7)}${num(m.contatosLivres, 8)}`);
+const cabec = () => console.log(`  ${pad("", 12)} mun. linhas  tel.  livres (regra atual)  nº bloqueado 15d  nº bloqueado 30d  contatos livres`);
+// Simulação dia a dia (dias úteis do início a 15/12, POR_DIA por dia): com a
+// janela, o número ligado em novembro VOLTA quando a ligação sai da janela —
+// a foto do início subestima. Cada dia usa os livres naquele dia (o que foi
+// ligado há mais tempo primeiro) e o número usado não volta no período.
+function simular(chaves, janela) {
+  const usados = new Set();
+  const porDia = ate15.map((dia) => {
+    const livres = chaves.filter((k) => !usados.has(k) && livreEm(k, dia, janela))
+      .sort((a, b) => String(ultima.get(a) ?? "").localeCompare(String(ultima.get(b) ?? "")));
+    const hoje = livres.slice(0, POR_DIA);
+    hoje.forEach((k) => usados.add(k));
+    return hoje.length;
+  });
+  const cheios = porDia.filter((n) => n === POR_DIA).length;
+  const primeiroCurto = porDia.findIndex((n) => n < POR_DIA);
+  return { cheios, primeiroCurto: primeiroCurto < 0 ? null : ate15[primeiroCurto], total: porDia.reduce((s, n) => s + n, 0), porDia };
+}
+const dm = (d) => (d ? `${d.slice(8)}/${d.slice(5, 7)}` : "—");
 
 // ---------- 2. estoque por vendedor × bloco
 console.log(`\n=== 2. ESTOQUE NA FAIXA VIGENTE EM ${INICIO} (a ${POR_DIA}/dia; dias = livres ÷ ${POR_DIA})`);
 console.log(`  "livres": telefone com pelo menos um contato sem bloqueio pela regra atual (tipo novo → só bloqueio por contato).`);
-console.log(`  "sem repetir nº 30d": tira também o número ligado nos últimos 30 dias por QUALQUER tipo (rota com baixa ou saída no CDR).`);
+console.log(`  "nº bloqueado 15d / 30d": tira também o número ligado nos últimos 15 / 30 dias corridos antes do início, por QUALQUER tipo`);
+console.log(`  (rota com baixa ou saída no CDR) — foto do dia ${INICIO}; a simulação dia a dia (2b) devolve os números que saem da janela.`);
 console.log(`  Faixas vigentes: ${vendedores.map((v) => `${v.nome} ${v.mun.size} mun. (até ${v.ate ?? "aberta"})`).join(" · ")}`);
 const c1 = candidatos(bloco1), c2 = candidatos(bloco2);
 for (const [rot, cs] of [["BLOCO 1 — IMERSÃO (prefeituras)", c1], ["BLOCO 2 — AGENDA 1º TRI (câmaras)", c2]]) {
@@ -215,6 +241,22 @@ for (const [rot, cs] of [["BLOCO 1 — IMERSÃO (prefeituras)", c1], ["BLOCO 2 �
 }
 // mesmo número nos dois blocos (prefeitura = câmara): um telefone por dia em todas as rotas
 const k1 = new Set(c1.map((c) => c.k)), k2 = new Set(c2.map((c) => c.k));
+// 2b. simulação dia a dia, bloco 1 e bloco 2 SÓ DE CÂMARA (bloqueio entre blocos, decisão de 2026-11-30)
+const kPmSim = new Set(candidatos(abas.filter((a) => !ehCm(a.setor))).map((c) => c.k));
+console.log(`
+=== 2b. SIMULAÇÃO DIA A DIA, ${dm(ate15[0])} a 15/12 (${ate15.length} dias úteis, ${POR_DIA}/dia por bloco, sem complemento)`);
+console.log(`  "cheios" = dias com ${POR_DIA} itens do bloco; "curto em" = 1º dia abaixo de ${POR_DIA} (dali em diante entra o complemento)`);
+for (const [rot, cs] of [["BLOCO 1 — IMERSÃO", c1], ["BLOCO 2 — CÂMARAS (só de câmara)", c2.filter((c) => !kPmSim.has(c.k))]]) {
+  console.log(`
+  ${rot}`);
+  console.log(`  ${pad("", 12)}  regra atual          bloqueio 15d          bloqueio 30d          itens/dia com 15d`);
+  for (const v of vendedores) {
+    const ch = medir(cs.filter((c) => v.mun.has(c.codigo))).chaves;
+    const s0 = simular(ch, 0), s15 = simular(ch, 15), s30 = simular(ch, 30);
+    const cel = (s) => pad(`${s.cheios}/${ate15.length} · curto ${dm(s.primeiroCurto)}`, 22);
+    console.log(`  ${pad(v.nome, 12)}  ${cel(s0)}${cel(s15)}${cel(s30)}${s15.porDia.join(" ")}`);
+  }
+}
 console.log(`\n  números que estão nos DOIS blocos: ${[...k1].filter((k) => k2.has(k)).length} de ${k1.size} (bloco 1) / ${k2.size} (bloco 2)`);
 // Decisão do usuário (2026-11-30): número do bloco 1 fica BLOQUEADO no bloco 2
 // (é o da prefeitura lançado na planilha da câmara). Quanto sobra de câmara?

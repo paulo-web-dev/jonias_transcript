@@ -2133,6 +2133,34 @@ linhas de apoio. Não leva dado novo: usa o que o payload já traz.
   marketing substituiu o comercial" (`aplicarVisoes` sempre foi aditivo:
   ligar uma área acrescenta uma tela, conferido contando o ciclo).
 
+### 🚧 Imersão Executiva e Agenda do 1º trimestre na Rota (2026-11-30, planejada, sem código)
+Mudança no plano de fim de ano, decidida pelo usuário em 30/11. Produto novo: a
+Imersão Executiva Unyflex (in company, 100% online, 22 h, R$ 14.990 para até 10
+participantes, 1 CNPJ por turma). De **02/12 a 15/12**, a rota passa a ter **50
+obrigatórias**, em dois blocos de 25, e os dois contam para o "rota 100%" e para
+o prêmio. A Rota Extra sai. Os órgãos novos continuam como bloco opcional a
+favor, até 20 por dia, oferecendo a Imersão; não entram no bloco 1. As faixas
+alfabéticas valem nos dois blocos. Medição: `scripts/diagnostico-imersao.js`
+(só leitura).
+- **Bloco 1 — Imersão Executiva (prefeituras)**, na ordem do playbook. ⚠ **O 1º
+  degrau do playbook, FINANÇAS PM, NÃO tem lista na base**: não há aba com esse
+  nome nem no PR nem em SC (confirmado em produção em 30/11/2026). O bloco começa
+  em TESOURARIA PM e segue com CONTABILIDADE PM, TRIBUTAÇÃO/PM TRIBUTAÇÃO,
+  Controle interno/CONTROLE INTERNO PM, Gabinete PM/GABINETE PM e ASSESSOR PM.
+  Quem cuida da Finanças tem de ser pedido na ligação. Uma aba de Finanças
+  importada depois só entra no bloco se for posta no tipo.
+- **Bloco 2 — Agenda do 1º trimestre (câmaras)**: as 24 abas CM, com Legislativo,
+  Assessor e Servidores primeiro. É um tipo NOVO: o #7 não é renomeado. O número
+  que aparece em aba de prefeitura fica BLOQUEADO no bloco 2, porque é o número da
+  prefeitura lançado na planilha da câmara. Câmara sem número próprio fica fora da
+  rota (188 em 694 na base local, 186 delas de SC). É problema de base, não
+  pendência do jonIAs: a lista sai com `--camaras-csv`.
+- **Bloco esgotado**: os 25 completam com Licitações com IA e Turmas 2027, nos dois
+  blocos. Nunca há segunda passada no mesmo número.
+- **Pendente**: a janela de bloqueio por telefone entre tipos. Pela regra atual, o
+  bloqueio é só por contato. Com 30 dias, o bloco 1 dura 2 a 4 dias em produção.
+  O script mede 15 dias, com simulação dia a dia.
+
 ### Etapa 4 — Ideias futuras (a priorizar)
 - Multiusuário completo (cadastro/gestão de usuários — a base já existe na Etapa 0)
 - Glossário automático de termos-chave
