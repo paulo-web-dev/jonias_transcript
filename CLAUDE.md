@@ -251,7 +251,7 @@ igual ao do container que já roda. O `.dockerignore` barra também
 
 Esquema versionado por `PRAGMA user_version` (migrações em `db.js`, uma transação
 por versão; a migração 1 é o baseline idempotente — bancos novos e antigos passam
-pelo mesmo caminho). Versão atual: **47**. Migração que recria tabela referenciada
+pelo mesmo caminho). Versão atual: **48**. Migração que recria tabela referenciada
 por outras (`importacoes`, na 20 e na 43) é marcada com `desligarFk`: o runner desliga
 `foreign_keys` fora da transação, confere `foreign_key_check` ao fim e religa.
 
@@ -2133,7 +2133,7 @@ linhas de apoio. Não leva dado novo: usa o que o payload já traz.
   marketing substituiu o comercial" (`aplicarVisoes` sempre foi aditivo:
   ligar uma área acrescenta uma tela, conferido contando o ciclo).
 
-### 🚧 Imersão Executiva e Agenda do 1º trimestre na Rota (2026-11-30, planejada, sem código)
+### ✅ Imersão Executiva e Agenda do 1º trimestre na Rota (2026-11-30, migração 48)
 Mudança no plano de fim de ano, decidida pelo usuário em 30/11. Produto novo: a
 Imersão Executiva Unyflex (in company, 100% online, 22 h, R$ 14.990 para até 10
 participantes, 1 CNPJ por turma). De **02/12 a 15/12**, a rota passa a ter **50
@@ -2157,9 +2157,31 @@ alfabéticas valem nos dois blocos. Medição: `scripts/diagnostico-imersao.js`
   pendência do jonIAs: a lista sai com `--camaras-csv`.
 - **Bloco esgotado**: os 25 completam com Licitações com IA e Turmas 2027, nos dois
   blocos. Nunca há segunda passada no mesmo número.
-- **Pendente**: a janela de bloqueio por telefone entre tipos. Pela regra atual, o
-  bloqueio é só por contato. Com 30 dias, o bloco 1 dura 2 a 4 dias em produção.
-  O script mede 15 dias, com simulação dia a dia.
+- **Janela de 15 dias por TELEFONE, entre tipos, nos dois blocos** (decisão do
+  usuário): o número ligado nos últimos 15 dias corridos, por qualquer tipo, não
+  entra. Contam três fontes: item de rota com baixa, item de rota de hoje em
+  diante (lista pronta conta como ligada) e saída no CDR. É a função
+  `telefonesNaJanela` em `rota.js`. A regra antiga era só por contato, e com ela o
+  número ligado em 27/11 voltava em 01/12. Com 30 dias, o bloco 1 durava só 2 a 4
+  dias em produção. No complemento (Licitações com IA e Turmas 2027), a janela é
+  de **7 dias** (`janelaComplementoDias`, decisão do usuário em 30/11). Essas abas
+  usam quase sempre o número geral da prefeitura que o bloco 1 acabou de ligar.
+  Com 15 dias também no complemento, a cópia local ficou com rotas de 52 itens em
+  11/12 e vazias em 15/12; com 7 dias, todas as rotas de 01/12 a 15/12 saíram
+  com 50.
+- **Implementação** (migração 48): os tipos "Imersão Executiva" (12 abas) e
+  "Agenda 1º trimestre" (todas as abas CM), os dois com cota 25. A configuração
+  `configuracoes.fim_ano_blocos` traz `desde`, `ate`, `blocos [{nome, tipoId,
+  cota, publico, semPrefeitura}]`, `complemento [tipos]`, `janelaDias` e
+  `ofertaOrgaos`, e é lida por `fimdeano.blocosEm(data)`, que só vale com o plano
+  publicado. Na geração, `participantes` dá ao vendedor com faixa vigente uma
+  campanha com `blocos`, e `gerarRotas` cria um estado por bloco, cada um com a
+  sua cota e a sua fila (tipo do bloco seguido do complemento), e grava UMA rota
+  por pessoa: bloco 1 nas posições 1–25, bloco 2 depois, `cota` 50 e
+  `rotas.extra = 0`. A herança e o encaixe das extras pulam essas rotas, e os
+  órgãos novos vão uma vez só, com a oferta "Imersão Executiva". A migração
+  descarta as rotas de 01/12 a 15/12 sem baixa, que o boot gera de novo, e não
+  toca nas células do plano, que ficam no banco e não são lidas no período.
 
 ### Etapa 4 — Ideias futuras (a priorizar)
 - Multiusuário completo (cadastro/gestão de usuários — a base já existe na Etapa 0)

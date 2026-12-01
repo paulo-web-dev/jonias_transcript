@@ -328,6 +328,21 @@ function refazerFuturas(desde, usuarioId) {
   return { desde, descartadas, mantidas, geracao: geracao.map((g) => ({ data: g.data, geradas: g.geradas, itens: g.itens, curtas: g.curtas })) };
 }
 
+// DOIS BLOCOS DE 25 (migração 48; decisões do usuário em 2026-11-30): de
+// `desde` a `ate`, o dia do vendedor do plano deixa de ser "curso do dia" e
+// passa a ser dois blocos obrigatórios — Imersão Executiva (prefeituras) e
+// Agenda do 1º trimestre (câmaras) —, cada um completando com o `complemento`
+// (Licitações com IA → Turmas 2027) quando a faixa esgota. Sem Rota Extra.
+// Telefone ligado nos últimos `janelaDias` (qualquer tipo) não entra; número
+// que aparece em aba de PREFEITURA não entra no bloco de câmaras. As células do
+// plano ficam no banco e não são lidas nesse período. null = fora do período.
+function blocosEm(data) {
+  const v = config("fim_ano_blocos");
+  if (!v || !publicadoEm()) return null;
+  const c = JSON.parse(v);
+  return data >= c.desde && data <= c.ate ? c : null;
+}
+
 // O dia do vendedor para a geração (rota.js): null = sem plano publicado/sem
 // célula. fila = [curso do dia, os outros cursos abertos (complemento)].
 function planoDoDia(pessoaId, data) {
@@ -471,5 +486,5 @@ function ligarContador(ativo) {
 
 module.exports = {
   INICIO, FIM, NOVOS_POR_DIA, diasUteis, faixasVigentes, municipiosDaFaixa, vendedores, cursos, cursoDoTipo, tipoNovos, abertos,
-  ofertaOrgao, gerarRascunho, ajustarCelula, publicar, datasDoPeriodo, refazerFuturas, planoDoDia, planoCompleto, publicadoEm, contador, ligarContador, ligarCotas, normNome,
+  blocosEm, temFaixa, ofertaOrgao, gerarRascunho, ajustarCelula, publicar, datasDoPeriodo, refazerFuturas, planoDoDia, planoCompleto, publicadoEm, contador, ligarContador, ligarCotas, normNome,
 };

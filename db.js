@@ -2416,6 +2416,89 @@ const MIGRACOES = [
     }
     console.log(`migração 47: patrimônio — status 'uso_comum' aceito; patrimonio_itens recriada, ${total} item(ns) preservado(s) (${antes.map((x) => `${x.status} ${x.n}`).join(", ") || "vazia"}), contador AUTOINCREMENT ${seq}.`);
   }, { desligarFk: true }),
+
+  // 48 — IMERSÃO EXECUTIVA: a rota de fim de ano vira DOIS BLOCOS DE 25 de
+  // 01/12 a 15/12 (decisões do usuário em 2026-11-30, medidas com
+  // scripts/diagnostico-imersao.js em produção):
+  // - bloco 1 "Imersão Executiva" (prefeituras), abas na ordem do playbook a
+  //   partir de TESOURARIA PM (FINANÇAS PM não tem aba na base, nem PR nem SC);
+  // - bloco 2 "Agenda 1º trimestre" (câmaras): todas as abas CM, Legislativo →
+  //   Assessor → Servidores → o resto; tipo NOVO (o #7 não é tocado); número
+  //   que aparece em aba de prefeitura não entra (é o da prefeitura lançado na
+  //   planilha da câmara — câmara sem número próprio fica fora da rota);
+  // - os dois obrigatórios (50, contam para o "rota 100%" e o prêmio), cada um
+  //   completando com Licitações com IA → Turmas 2027 quando a faixa esgota;
+  //   faixas alfabéticas mantidas; sem Rota Extra; órgãos novos continuam como
+  //   bloco opcional a favor, oferecendo a Imersão;
+  // - telefone ligado nos últimos 15 dias corridos, em qualquer tipo, não
+  //   entra nos blocos; no complemento, 7 dias (rota.js: telefonesNaJanela).
+  // Cria os dois tipos e `configuracoes.fim_ano_blocos`; APAGA só as rotas do
+  // período (de 01/12, ou de amanhã se já for 01/12 ou depois) SEM NENHUMA baixa
+  // — o boot gera de novo. Células do plano, tipos e campanhas antigos ficam
+  // (a geração não lê as células no período). Nada no histórico muda.
+  () => {
+    const DESDE = "2026-12-01", ATE = "2026-12-15";
+    const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const somar = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const desde = hoje < DESDE ? DESDE : somar(hoje, 1);
+    if (desde > ATE) { console.log(`migração 48: hoje ${hoje} — o período dos dois blocos (até ${ATE}) já passou; nada feito.`); return; }
+    const norm = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+    const abas = db.prepare("SELECT DISTINCT uf, setor FROM contatos_ativo WHERE COALESCE(origem, 'planilha') <> 'orgaos_novos'").all();
+    const achar = (uf, nome) => abas.find((a) => a.uf === uf && a.setor === nome) || abas.find((a) => a.uf === uf && norm(a.setor) === norm(nome));
+    const PLAYBOOK = [
+      ["PR", "TESOURARIA PM"], ["SC", "TESOURARIA PM"], ["PR", "CONTABILIDADE PM"], ["SC", "CONTABILIDADE PM"],
+      ["PR", "TRIBUTAÇÃO"], ["SC", "PM TRIBUTAÇÃO"], ["PR", "Controle interno"], ["SC", "CONTROLE INTERNO PM"],
+      ["PR", "Gabinete PM"], ["SC", "GABINETE PM"], ["PR", "ASSESSOR PM"], ["SC", "ASSESSOR PM"],
+    ];
+    const bloco1 = [], faltam = [];
+    for (const [uf, nome] of PLAYBOOK) { const a = achar(uf, nome); if (a) bloco1.push({ uf: a.uf, setor: a.setor }); else faltam.push(`${uf} ${nome}`); }
+    if (faltam.length) console.warn(`⚠ migração 48: aba(s) do bloco 1 que não existem na base: ${faltam.join(", ")}`);
+    if (bloco1.length < 6) throw new Error(`migração 48: só ${bloco1.length} aba(s) do bloco 1 na base — abortada`);
+    const ehCm = (s) => / CM( |$)/.test(` ${norm(s)} `);
+    const peso = (s) => { const n = norm(s); return n.startsWith("LEGISLATIVO") ? 0 : n.startsWith("ASSESSOR") ? 1 : n.startsWith("SERVIDORES") ? 2 : 3; };
+    const bloco2 = abas.filter((a) => ehCm(a.setor)).sort((a, b) => peso(a.setor) - peso(b.setor) || a.uf.localeCompare(b.uf) || a.setor.localeCompare(b.setor))
+      .map((a) => ({ uf: a.uf, setor: a.setor }));
+    if (bloco2.length < 10) throw new Error(`migração 48: só ${bloco2.length} aba(s) CM na base — abortada`);
+    const tipoDoCurso = (sql, rot) => {
+      const r = db.prepare(`SELECT c.tipo_id id FROM fim_ano_cursos c JOIN rota_tipos t ON t.id = c.tipo_id WHERE ${sql}`).get();
+      if (!r) throw new Error(`migração 48: curso "${rot}" (complemento) não encontrado em fim_ano_cursos — abortada`);
+      return r.id;
+    };
+    const complemento = [tipoDoCurso("c.curso = 'Licitações com Inteligência Artificial'", "Licitações com IA"), tipoDoCurso("c.papel = '2027'", "Turmas 2027")];
+    const agora = new Date().toISOString();
+    const criarTipo = (nome, setores) => {
+      if (db.prepare("SELECT 1 FROM rota_tipos WHERE nome = ?").get(nome)) throw new Error(`migração 48: já existe tipo de rota "${nome}" — abortada`);
+      return Number(db.prepare("INSERT INTO rota_tipos (nome, setores_json, cota, ativo, turmas_json, criado_em) VALUES (?, ?, 25, 1, '[]', ?)")
+        .run(nome, JSON.stringify(setores), agora).lastInsertRowid);
+    };
+    const t1 = criarTipo("Imersão Executiva", bloco1);
+    const t2 = criarTipo("Agenda 1º trimestre", bloco2);
+    const cfg = {
+      desde, ate: ATE, janelaDias: 15, janelaComplementoDias: 7, complemento, ofertaOrgaos: "Imersão Executiva",
+      blocos: [
+        { nome: "Imersão Executiva", tipoId: t1, cota: 25, publico: "prefeituras" },
+        { nome: "Agenda 1º trimestre", tipoId: t2, cota: 25, publico: "câmaras", semPrefeitura: true },
+      ],
+    };
+    db.prepare("INSERT INTO configuracoes (chave, valor) VALUES ('fim_ano_blocos', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(JSON.stringify(cfg));
+    // rotas do período sem nenhuma baixa: descartadas (o boot gera de novo com os blocos)
+    const comBaixa = db.prepare(
+      `SELECT p.nome, r.data FROM rotas r JOIN pessoas p ON p.id = r.pessoa_id WHERE r.data BETWEEN ? AND ?
+         AND EXISTS (SELECT 1 FROM rota_itens i WHERE i.rota_id = r.id AND i.baixa_metodo IS NOT NULL) ORDER BY r.data, p.nome`).all(desde, ATE);
+    const descartadas = db.prepare(
+      `DELETE FROM rotas WHERE data BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM rota_itens i WHERE i.rota_id = rotas.id AND i.baixa_metodo IS NOT NULL)`
+    ).run(desde, ATE).changes;
+    // extras do dia anterior não entram por cima da rota nova (rota.js também recusa)
+    const marca = somar(desde, -1);
+    const feito = db.prepare("SELECT valor FROM configuracoes WHERE chave = 'rota_extras_encaixadas_ate'").get()?.valor;
+    if (!feito || feito < marca) db.prepare("INSERT INTO configuracoes (chave, valor) VALUES ('rota_extras_encaixadas_ate', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").run(marca);
+    const publicado = db.prepare("SELECT valor FROM configuracoes WHERE chave = 'fim_ano_publicado_em'").get()?.valor;
+    console.log(`migração 48: dois blocos de 25 de ${desde} a ${ATE} (hoje ${hoje}) — tipo #${t1} "Imersão Executiva" (${bloco1.length} abas: ${bloco1.map((s) => `${s.uf} ${s.setor}`).join(", ")}); ` +
+      `tipo #${t2} "Agenda 1º trimestre" (${bloco2.length} abas CM); complemento tipos #${complemento.join(" → #")}; janela por telefone de 15 dias nos blocos e 7 no complemento.`);
+    console.log(`migração 48: ${descartadas} rota(s) de ${desde} a ${ATE} sem baixa descartada(s) — o boot gera de novo` +
+      (comBaixa.length ? `; mantidas (já com baixa): ${comBaixa.map((r) => `${r.nome} ${r.data}`).join(", ")}` : "") + ".");
+    if (!publicado) console.warn("⚠ migração 48: o plano de fim de ano NÃO está publicado — os blocos só valem depois de publicar em /fim-de-ano.");
+  },
 ];
 
 // Migração marcada com `desligarFk` recria uma tabela referenciada por outras:

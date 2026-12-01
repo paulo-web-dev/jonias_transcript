@@ -351,6 +351,22 @@ function participantes(data) {
     // contatos só da FAIXA ALFABÉTICA de municípios do vendedor, e a rota leva
     // o bloco de órgãos novos. Sem célula no plano = sem rota no dia.
     if (c.modo === "plano") {
+      // DOIS BLOCOS DE 25 (migração 48, 01/12–15/12): no lugar do curso do dia,
+      // Imersão Executiva + Agenda do 1º trimestre, cada um com o complemento
+      const blocos = fimDeAno.blocosEm(data);
+      if (blocos) {
+        if (!fimDeAno.temFaixa(pid, data)) continue;
+        const ids = [...new Set([...blocos.blocos.map((b) => b.tipoId), ...blocos.complemento])];
+        lista.push({
+          pessoa: { id: p.id, nome: p.nome, regionais: null, municipios: fimDeAno.municipiosDaFaixa(pid, data), orgaosNovos: true },
+          campanha: {
+            ...c, tipoId: blocos.blocos[0].tipoId, fila: ids.map((id) => ({ id })), nome: blocos.blocos.map((b) => b.nome).join(" + "),
+            modo: "prioridade", plano: true, janelaDias: blocos.janelaDias || 0, janelaComplementoDias: blocos.janelaComplementoDias,
+            blocos: blocos.blocos.map((b) => ({ ...b, fila: [b.tipoId, ...blocos.complemento.filter((id) => id !== b.tipoId)].map((id) => ({ id })) })),
+          },
+        });
+        continue;
+      }
       const dia = fimDeAno.planoDoDia(pid, data);
       if (!dia) continue;
       lista.push({
@@ -474,17 +490,72 @@ const ordemNoMunicipio = (a, b) =>
 // Tipos ativos da fila de uma campanha, cada um com bloqueios e candidatos
 // (tipo inativado depois de entrar na fila é pulado, com aviso no log). `cache`
 // (tipo id → fase) evita recalcular o mesmo tipo para vários vendedores.
-function fasesDaFila(campanha, data, cache = new Map()) {
+// `bloco` (dois blocos de 25, migração 48): soma a janela de bloqueio por
+// TELEFONE entre tipos (`janelaDias`) e, no bloco de câmaras (`semPrefeitura`,
+// só no tipo do próprio bloco — o complemento não), tira os números que
+// aparecem em aba de prefeitura.
+function fasesDaFila(campanha, data, cache = new Map(), bloco = null) {
   const fases = [];
   for (const { id } of campanha.fila) {
-    if (!cache.has(id)) {
+    const semPref = !!(bloco?.semPrefeitura && id === bloco.tipoId);
+    // janela do complemento (tipo que não é o do bloco): `janelaComplementoDias`, se definida
+    const janela = bloco ? (id === bloco.tipoId ? bloco.janelaDias : bloco.janelaComplementoDias ?? bloco.janelaDias) || 0 : 0;
+    const k = bloco ? `${id}|j${janela}|${semPref ? "sp" : ""}` : id;
+    if (!cache.has(k)) {
       const tipo = lerTipo(id);
       if (!tipo || !tipo.ativo) console.warn(`rota: tipo ${tipo ? `"${tipo.nome}"` : id} da fila está inativo/inexistente — pulado`);
-      cache.set(id, tipo && tipo.ativo ? { tipo, bloqueados: bloqueiosPara(data, tipo.id), candidatos: carregarCandidatos(tipo.setores) } : null);
+      let fase = null;
+      if (tipo && tipo.ativo) {
+        const bloqueados = bloqueiosPara(data, tipo.id);
+        if (janela) for (const [v, m] of telefonesNaJanela(data, janela)) if (!bloqueados.telefones.has(v)) bloqueados.telefones.set(v, m);
+        let candidatos = carregarCandidatos(tipo.setores);
+        if (semPref) { const pm = chavesDePrefeitura(); candidatos = candidatos.filter((c) => !pm.has(c.chave)); }
+        fase = { tipo, bloqueados, candidatos };
+      }
+      cache.set(k, fase);
     }
-    if (cache.get(id)) fases.push(cache.get(id));
+    if (cache.get(k)) fases.push(cache.get(k));
   }
   return fases;
+}
+
+// Telefones ligados nos últimos `dias` corridos antes de `data`, em QUALQUER
+// tipo (migração 48, decisão do usuário: 15 dias): item de rota com baixa, item
+// de rota de hoje em diante (lista pronta conta como ligada — mesma regra de
+// bloqueiosPara) e saída no CDR para o número. Ligado em L bloqueia enquanto
+// L >= data − dias (a mesma conta dos bloqueios de 30 e 7 dias).
+function telefonesNaJanela(data, dias) {
+  const de = somarDias(data, -dias);
+  const hoje = agoraBrasilia().data;
+  const mapa = new Map();
+  const marcar = (t) => {
+    const n = normalizarNumero(t);
+    if (n.length < 10) return;
+    for (const v of variantes(n)) if (!mapa.has(v)) mapa.set(v, `janela_${dias}d`);
+  };
+  for (const r of db.prepare(
+    `SELECT i.telefone FROM rota_itens i JOIN rotas r ON r.id = i.rota_id
+     WHERE r.data >= ? AND r.data < ? AND i.telefone <> '' AND (i.baixa_metodo IS NOT NULL OR r.data >= ?)`).all(de, data, hoje)) marcar(r.telefone);
+  for (const r of db.prepare(
+    `SELECT DISTINCT COALESCE(numero_externo, numero_b) n FROM ligacoes WHERE sentido = 'S' AND data_hora >= ? AND data_hora < ?`
+  ).all(`${de}T00:00:00`, `${data}T00:00:00`)) marcar(r.n);
+  return mapa;
+}
+
+// Números (chave) que aparecem em alguma aba de PREFEITURA (qualquer aba sem
+// "CM" no nome; órgãos novos fora): no bloco de câmaras, número assim é o da
+// prefeitura lançado na planilha da câmara (decisão do usuário, 2026-11-30)
+const ehAbaDeCamara = (setor) => / CM( |$)/.test(` ${fimDeAno.normNome(setor)} `);
+function chavesDePrefeitura() {
+  const s = new Set();
+  for (const c of db.prepare(
+    `SELECT setor, telefone FROM contatos_ativo WHERE telefone_valido = 1 AND telefone IS NOT NULL
+       AND COALESCE(contato_inexistente, 0) = 0 AND COALESCE(linha_oculta, 0) = 0 AND COALESCE(origem, 'planilha') <> 'orgaos_novos'`).all()) {
+    if (ehAbaDeCamara(c.setor)) continue;
+    const k = chaveTelefone(c.telefone);
+    if (k) s.add(k);
+  }
+  return s;
 }
 
 // Estoque de um consultor em cada tipo da fila (elegíveis, um por telefone)
@@ -552,8 +623,14 @@ function gerarRotas(data, { usuarioId = null } = {}) {
       contatosTomados.add(i.c);
     }
 
-    const estados = faltam.map(({ pessoa: p, campanha }) => {
-      const fases = fasesDaFila(campanha, data, cache);
+    // dois blocos (migração 48): um estado por bloco, mesma pessoa — cada um
+    // com a sua cota e a sua fila (tipo do bloco + complemento); a rota junta os
+    // dois na gravação, bloco 1 primeiro
+    const estados = faltam.flatMap(({ pessoa: p, campanha }) => (campanha.blocos
+      ? campanha.blocos.map((b, i) => ({ p, campanha: { ...campanha, fila: b.fila }, bloco: { ...b, indice: i, janelaDias: campanha.janelaDias, janelaComplementoDias: campanha.janelaComplementoDias } }))
+      : [{ p, campanha, bloco: null }])
+    ).map(({ p, campanha, bloco }) => {
+      const fases = fasesDaFila(campanha, data, cache, bloco);
       if (!fases.length) { console.warn(`rota ${data}: ${p.nome} — nenhum tipo ativo na fila "${campanha.nome}"`); return null; }
       const porFase = elegiveisNaFila(p, fases).map((elegiveis) => {
         const pool = new Map();
@@ -566,8 +643,9 @@ function gerarRotas(data, { usuarioId = null } = {}) {
       const volta = voltaDesde(ponto.inicio, fases.length);
       const primeira = volta.find((k) => porFase[k].n > 0) ?? ponto.inicio;
       const tipoRota = fases[primeira].tipo;
-      return { pessoa: p, campanha, fases, prioridade, porFase, ponto, volta, passo: 0, tipoRota, elegiveis: porFase.reduce((t, f) => t + f.n, 0),
-        itens: [], ultimo: null, restante: tipoRota.cota + EXTRA_POR_DIA, visitados: new Set(), pool: porFase[ponto.inicio].pool };
+      const cota = bloco ? bloco.cota : tipoRota.cota;
+      return { pessoa: p, campanha, bloco, cota, fases, prioridade, porFase, ponto, volta, passo: 0, tipoRota, elegiveis: porFase.reduce((t, f) => t + f.n, 0),
+        itens: [], ultimo: null, restante: cota + (bloco ? 0 : EXTRA_POR_DIA), visitados: new Set(), pool: porFase[ponto.inicio].pool };
     }).filter(Boolean);
     if (!estados.length) return { data, geradas: 0, itens: 0, motivo: "nenhum tipo ativo na fila" };
 
@@ -586,10 +664,11 @@ function gerarRotas(data, { usuarioId = null } = {}) {
     );
     const encerrado = diaEncerrado();
     for (const s of estados) {
+      if (s.bloco) continue; // dois blocos (migração 48): sem Rota Extra, nada a herdar
       const tiposDaFila = new Set(s.fases.map((f) => f.tipo.id));
       for (const c of herdaveis.all(s.pessoa.id, data, encerrado)) {
         const chave = chaveTelefone(c.telefone);
-        if (!chave || !tiposDaFila.has(c.tipoId) || tomados.has(chave) || contatosTomados.has(c.id) || s.itens.length >= s.tipoRota.cota) continue;
+        if (!chave || !tiposDaFila.has(c.tipoId) || tomados.has(chave) || contatosTomados.has(c.id) || s.itens.length >= s.cota) continue;
         tomados.add(chave);
         noTipo(c.tipoId).add(chave);
         contatosTomados.add(c.id);
@@ -662,7 +741,7 @@ function gerarRotas(data, { usuarioId = null } = {}) {
          ORDER BY (telefone_valido = 1) DESC, confirmar_antes, uf, municipio_texto, id`);
       for (const s of estados) {
         s.novos = [];
-        if (!s.pessoa.orgaosNovos) continue;
+        if (!s.pessoa.orgaosNovos || s.bloco?.indice > 0) continue; // dois blocos: os órgãos novos vão uma vez, no estado do bloco 1
         for (const c of candN.all(s.pessoa.id)) {
           if (s.novos.length >= fimDeAno.NOVOS_POR_DIA) break;
           if (contatosTomados.has(c.id) || bloqueado(bN, c)) continue;
@@ -695,20 +774,37 @@ function gerarRotas(data, { usuarioId = null } = {}) {
     const setoresFila = (s) => JSON.stringify(s.fases.flatMap((f) => f.tipo.setores.map((x) => ({ ...x, tipoId: f.tipo.id, tipo: f.tipo.nome }))));
     let itens = 0;
     const curtas = [];
-    for (const s of estados) {
-      const rotaId = insRota.run(s.pessoa.id, data, s.campanha.id, s.tipoRota.id, setoresFila(s), s.tipoRota.cota, s.elegiveis, agora, usuarioId,
-        s.ponto.ciclo, s.ponteiro, s.concluiu, EXTRA_POR_DIA).lastInsertRowid;
-      // depois da cota, extra (opcional)
-      s.itens.forEach((c, i) => insItem.run(rotaId, c.id, i + 1, c.telefone, c.setor, c.codigo, c.tipoId, i >= s.tipoRota.cota ? 1 : 0, c.origem ?? null));
-      // órgãos novos: posições 1001…, extra = 2 (fora das 45, da Extra, da TV e do prêmio)
-      (s.novos || []).forEach((c, i) => insItem.run(rotaId, c.id, 1001 + i, c.telefone || "", c.setor, c.codigo, c.tipoId, 2, null));
-      itens += s.itens.length + (s.novos?.length || 0);
-      if (s.itens.length < s.tipoRota.cota) curtas.push(`${s.pessoa.nome} ${s.itens.length}/${s.tipoRota.cota}`);
+    const complementos = [];
+    // uma rota por pessoa: com dois blocos (migração 48), os estados da mesma
+    // pessoa viram UMA rota — bloco 1 nas posições 1–25, bloco 2 depois, cota =
+    // soma (50, todas obrigatórias), sem Rota Extra (rotas.extra = 0)
+    const grupos = new Map();
+    for (const s of estados) (grupos.get(s.pessoa.id) ?? grupos.set(s.pessoa.id, []).get(s.pessoa.id)).push(s);
+    for (const grupo of grupos.values()) {
+      const s = grupo[0];
+      const blocos = !!s.bloco;
+      const cota = grupo.reduce((t, x) => t + x.cota, 0);
+      const doDia = grupo.flatMap((x) => x.itens);
+      const setores = [...new Map(grupo.flatMap((x) => JSON.parse(setoresFila(x))).map((x) => [`${x.tipoId}|${x.uf}|${x.setor}`, x])).values()];
+      const rotaId = insRota.run(s.pessoa.id, data, s.campanha.id, blocos ? s.bloco.tipoId : s.tipoRota.id, JSON.stringify(setores), cota,
+        grupo.reduce((t, x) => t + x.elegiveis, 0), agora, usuarioId, s.ponto.ciclo, s.ponteiro, s.concluiu, blocos ? 0 : EXTRA_POR_DIA).lastInsertRowid;
+      // depois da cota, extra (opcional) — com dois blocos não há extra
+      doDia.forEach((c, i) => insItem.run(rotaId, c.id, i + 1, c.telefone, c.setor, c.codigo, c.tipoId, !blocos && i >= cota ? 1 : 0, c.origem ?? null));
+      // órgãos novos: posições 1001…, extra = 2 (fora das obrigatórias, da Extra, da TV e do prêmio)
+      const novos = grupo.flatMap((x) => x.novos || []);
+      novos.forEach((c, i) => insItem.run(rotaId, c.id, 1001 + i, c.telefone || "", c.setor, c.codigo, c.tipoId, 2, null));
+      itens += doDia.length + novos.length;
+      if (doDia.length < cota) curtas.push(`${s.pessoa.nome} ${doDia.length}/${cota}`);
+      if (blocos) for (const x of grupo) {
+        const n = x.itens.filter((c) => c.tipoId !== x.bloco.tipoId).length;
+        if (n) complementos.push(`${s.pessoa.nome} ${x.bloco.nome} +${n}`);
+      }
     }
+    if (complementos.length) console.log(`rota ${data}: blocos completados com o complemento — ${complementos.join(", ")}`);
     const voltas = estados.filter((s) => s.concluiu).map((s) => `${s.pessoa.nome} (volta ${s.ponto.ciclo})`);
     if (voltas.length) console.log(`rota ${data}: volta da fila concluída — ${voltas.join(", ")}`);
     const campanhas = [...new Set(estados.map((s) => (s.prioridade ? `${s.pessoa.nome}: ${s.campanha.nome}` : s.campanha.nome)))];
-    return { data, campanha: campanhas.join(" | "), geradas: estados.length, itens, curtas, voltas };
+    return { data, campanha: campanhas.join(" | "), geradas: grupos.size, itens, curtas, voltas };
   })();
 }
 
@@ -768,6 +864,7 @@ function encaixarExtras() {
     for (const r of db.prepare("SELECT r.id, r.pessoa_id pessoaId, p.nome FROM rotas r JOIN pessoas p ON p.id = r.pessoa_id WHERE r.data = ?").all(dia)) {
       const alvo = db.prepare("SELECT id, data, cota, extra, setores_json FROM rotas WHERE pessoa_id = ? AND data > ? ORDER BY data LIMIT 1").get(r.pessoaId, dia);
       if (!alvo) continue; // sem rota seguinte ainda: a geração dela herda (o dia já acabou)
+      if (alvo.extra === 0) continue; // dois blocos (migração 48): sem Rota Extra, nada entra por cima
       const tiposDaFila = new Set(JSON.parse(alvo.setores_json).map((x) => x.tipoId).filter(Boolean));
       const tomados = new Set(db.prepare("SELECT i.telefone FROM rota_itens i JOIN rotas x ON x.id = i.rota_id WHERE x.data = ?")
         .all(alvo.data).map((i) => chaveTelefone(i.telefone)));
@@ -991,14 +1088,18 @@ function rotaDoDia({ data, pessoaId }, usuario, escopo) {
   const turmas = new Map();
   if (camp?.modo === "plano") {
     // fim de ano: o curso do dia (plano) primeiro, depois os cursos dos itens que completaram a cota
-    const dia = fimDeAno.planoDoDia(rota.pessoaId, rota.data);
-    rota.planoCurso = dia?.curso ? { curso: dia.curso.curso, turma: dia.curso.turma, setor: dia.curso.setor } : null;
+    // dois blocos (migração 48): os blocos no lugar do curso do dia (as células do plano não valem)
+    const blocosDia = fimDeAno.blocosEm(rota.data);
+    const dia = blocosDia ? null : fimDeAno.planoDoDia(rota.pessoaId, rota.data);
+    rota.planoCurso = blocosDia
+      ? { curso: blocosDia.blocos.map((b) => `${b.nome} (${b.cota})`).join(" + "), turma: null, setor: blocosDia.blocos.map((b) => b.publico).join(" · ") }
+      : dia?.curso ? { curso: dia.curso.curso, turma: dia.curso.turma, setor: dia.curso.setor } : null;
     rota.finalizacaoDeAno = true;
     const ids = [...new Set([dia?.tipoId, ...itens.filter((i) => i.extra !== 2).map((i) => i.tipoId)].filter(Boolean))];
     for (const id of ids) for (const x of lerTipo(id)?.turmas || []) turmas.set(`${x.data}|${x.curso}`, x);
     // órgãos novos: o curso a oferecer sai dos "cursos aderentes" da planilha
     const cursoDe = db.prepare("SELECT curso FROM contatos_ativo WHERE id = ?");
-    for (const i of itens) if (i.extra === 2) i.oferta = fimDeAno.ofertaOrgao(cursoDe.get(i.contatoId)?.curso, rota.data);
+    for (const i of itens) if (i.extra === 2) i.oferta = blocosDia ? { curso: blocosDia.ofertaOrgaos, turma: null, aberto: true } : fimDeAno.ofertaOrgao(cursoDe.get(i.contatoId)?.curso, rota.data);
   } else for (const t of camp?.fila || []) for (const x of t.turmas) turmas.set(`${x.data}|${x.curso}`, x);
   rota.turmas = [...turmas.values()].sort((a, b) => a.data.localeCompare(b.data));
   rota.campanha = camp?.nome ?? null;
