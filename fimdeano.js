@@ -221,6 +221,7 @@ function ajustarCelula({ pessoaId, data, tipoId }, usuarioId) {
   if (!vendedores().some((p) => p.id === pessoaId)) throw erro("Vendedor fora do plano.", 404);
   if (!RE_DATA.test(String(data || "")) || data < INICIO || data > FIM || !diaUtil(data)) throw erro("Data fora do plano (dias úteis de 11/11 a 15/12).");
   if (!temFaixa(pessoaId, data)) throw erro("O vendedor não tem faixa vigente nesta data (fora do plano).");
+  if (blocosEm(data)) throw erro("Neste dia a rota é a dos dois blocos (Imersão Executiva + Agenda 1º trimestre): o curso do dia não vale.");
   const c = cursoDoTipo(tipoId);
   if (!c || c.papel === "novos") throw erro("Curso inválido.");
   const hoje = hojeBrasilia();
@@ -397,6 +398,9 @@ function planoCompleto(admin, pessoaId = null) {
     datas, cursos: lista.map((c) => ({ ...c, abertoEm: datas.filter((d) => c.de <= d && d <= c.ate) })),
     vendedores: pessoas.map((p) => ({ id: p.id, nome: p.nome, ramal: p.ramal, municipios: mun.get(p.id)?.size || 0, orgaos: orgaos[p.id] || null })),
     faixas, celulas, rotas,
+    // dois blocos (migração 48): dias em que a célula do plano não vale
+    blocos: (() => { const v = publicado && config("fim_ano_blocos"); if (!v) return null;
+      const c = JSON.parse(v); return { desde: c.desde, ate: c.ate, blocos: c.blocos.map((b) => ({ nome: b.nome, cota: b.cota, publico: b.publico })), ofertaOrgaos: c.ofertaOrgaos }; })(),
     estoque: admin ? Object.fromEntries(estoques(pessoas, lista)) : null,
     problemasFaixas: admin ? cacheFaixas.problemas : [],
   };

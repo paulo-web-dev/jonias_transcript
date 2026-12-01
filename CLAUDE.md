@@ -2182,6 +2182,12 @@ alfabéticas valem nos dois blocos. Medição: `scripts/diagnostico-imersao.js`
   órgãos novos vão uma vez só, com a oferta "Imersão Executiva". A migração
   descarta as rotas de 01/12 a 15/12 sem baixa, que o boot gera de novo, e não
   toca nas células do plano, que ficam no banco e não são lidas no período.
+- **`/fim-de-ano` no período dos blocos (2026-12-01, sem migração)**: o
+  payload do plano traz `blocos` (datas, nomes, cotas, público). No período,
+  a grade do admin mostra "2 × 25" sem seletor, e o cartão do dia do vendedor
+  mostra os dois blocos no lugar do curso antigo. O progresso não mostra a
+  Extra quando a rota não tem. `PUT /api/fim-de-ano/plano` numa data do
+  período → 400 (antes, a célula mudava e refazia a rota à toa).
 
 ### Etapa 4 — Ideias futuras (a priorizar)
 - Multiusuário completo (cadastro/gestão de usuários — a base já existe na Etapa 0)

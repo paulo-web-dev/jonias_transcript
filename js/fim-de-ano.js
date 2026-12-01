@@ -33,14 +33,20 @@ async function carregar() {
   render();
 }
 
+// dois blocos (migração 48): de blocos.desde a blocos.ate a célula do plano não vale
+const emBlocos = (dt) => { const b = estado.dados.blocos; return !!b && dt >= b.desde && dt <= b.ate; };
+const textoBlocos = () => estado.dados.blocos.blocos.map((b) => `${b.cota} ${b.nome} (${b.publico})`).join(" + ");
+
 function render() {
   const d = estado.dados;
   document.getElementById("fa-titulo").textContent = d.admin ? "Plano fim de ano — ROTA FINALIZAÇÃO DE ANO" : "ROTA FINALIZAÇÃO DE ANO";
   document.getElementById("fa-intro").textContent = d.admin
     ? `De ${dataBr(d.inicio)} a ${dataBr(d.fim)}, ${d.datas.length} dias úteis. Cada vendedor tem ${d.cota} obrigatórias por dia (prefeituras e câmaras da faixa alfabética dele, no curso do dia), ${d.extra} da Rota Extra e ${d.novosPorDia} de órgãos novos. ` +
-      "O curso do dia é o setor principal. Se faltar estoque, os outros cursos com captação aberta completam a cota. Ajuste qualquer célula; a mudança vale para a geração. Depois de publicado, as rotas futuras que ninguém começou são refeitas."
+      "O curso do dia é o setor principal. Se faltar estoque, os outros cursos com captação aberta completam a cota. Ajuste qualquer célula; a mudança vale para a geração. Depois de publicado, as rotas futuras que ninguém começou são refeitas." +
+      (d.blocos ? ` De ${dataBr(d.blocos.desde)} a ${dataBr(d.blocos.ate)} o curso do dia não vale: a rota tem ${textoBlocos()} obrigatórias, sem Rota Extra, e os órgãos novos oferecem a ${d.blocos.ofertaOrgaos}.` : "")
     : d.publicadoEm
-      ? `Seu plano de ${dataBr(d.inicio)} a ${dataBr(d.fim)}: o curso que você oferece em cada dia. Todo dia a rota traz ${d.cota} obrigatórias (as que contam para a meta e o prêmio), ${d.extra} da Rota Extra e ${d.novosPorDia} de órgãos novos.`
+      ? `Seu plano de ${dataBr(d.inicio)} a ${dataBr(d.fim)}: o curso que você oferece em cada dia. Todo dia a rota traz ${d.cota} obrigatórias (as que contam para a meta e o prêmio), ${d.extra} da Rota Extra e ${d.novosPorDia} de órgãos novos.` +
+        (d.blocos ? ` De ${dataBr(d.blocos.desde)} a ${dataBr(d.blocos.ate)}: ${textoBlocos()} obrigatórias (as duas contam para a meta e o prêmio), sem Rota Extra, e até ${d.novosPorDia} órgãos novos oferecendo a ${d.blocos.ofertaOrgaos}.` : "")
       : "O plano ainda não foi publicado. Ele aparece aqui assim que o administrador publicar.";
   document.getElementById("fa-admin").classList.toggle("oculto", !d.admin);
   if (d.admin) { renderAdmin(); renderProgresso(); }
@@ -138,8 +144,8 @@ function renderProgresso() {
       if (!futuro) { tot.feitas += r.feitas; tot.base += r.base; tot.extraFeitas += r.extraFeitas; tot.novosFeitos += r.novosFeitos; }
       const pct = r.base ? Math.round((r.feitas / r.base) * 100) : 0;
       return `<td class="fa-cel ${dt === d.hoje ? "fa-hoje" : ""}" style="background:${corPct(pct, futuro)}"><a href="${linkRota(v.id, dt)}" title="abrir a rota de ${escapeHtml(v.nome)} em ${dataBr(dt)}">` +
-        (futuro ? `<span class="texto-suave">${r.base} + E${r.extra} + N${r.novos}</span>`
-          : `<strong>${r.feitas}/${r.base}</strong><span class="fa-rota">E ${r.extraFeitas}/${r.extra} · N ${r.novosFeitos}/${r.novos}</span>`) + "</a></td>";
+        (futuro ? `<span class="texto-suave">${r.base}${r.extra ? ` + E${r.extra}` : ""} + N${r.novos}</span>`
+          : `<strong>${r.feitas}/${r.base}</strong><span class="fa-rota">${r.extra ? `E ${r.extraFeitas}/${r.extra} · ` : ""}N ${r.novosFeitos}/${r.novos}</span>`) + "</a></td>";
     }).join("");
     return `<tr><td class="fa-vend">${escapeHtml(v.nome)}</td>${cels}<td><strong>${inteiro(tot.feitas)}/${inteiro(tot.base)}</strong><span class="fa-rota">E ${inteiro(tot.extraFeitas)} · N ${inteiro(tot.novosFeitos)}</span></td></tr>`;
   }).join("");
@@ -165,8 +171,9 @@ function renderPlano() {
       const c = cel && porTipo.get(cel.tipoId);
       const r = d.rotas[`${v.id}|${dt}`];
       return `<div class="fa-dia-card ${dt === d.hoje ? "fa-hoje" : ""}"><small>${diaSemana(dt)} ${dataBr(dt)}${dt === d.hoje ? " · hoje" : ""}${r ? ` · <a href="/prospeccao#rota?data=${dt}">abrir a rota ›</a>` : ""}</small>
-        ${c ? `<span class="fa-chip" style="background:${corDe(c.tipoId)}">${escapeHtml(c.curso)}</span><small>${escapeHtml(c.setor)}${c.turma ? ` · turma ${dataBr(c.turma)}` : ""}</small>` : "<small>—</small>"}
-        ${r ? `<small>obrigatórias ${inteiro(r.feitas)}/${inteiro(r.base)} · Extra ${inteiro(r.extraFeitas)}/${inteiro(r.extra)} · órgãos novos ${inteiro(r.novosFeitos)}/${inteiro(r.novos)}</small>` : ""}</div>`;
+        ${emBlocos(dt) ? d.blocos.blocos.map((b) => `<span class="fa-chip fa-chip-bloco">${b.cota} · ${escapeHtml(b.nome)}</span><small>${escapeHtml(b.publico)}</small>`).join("")
+          : c ? `<span class="fa-chip" style="background:${corDe(c.tipoId)}">${escapeHtml(c.curso)}</span><small>${escapeHtml(c.setor)}${c.turma ? ` · turma ${dataBr(c.turma)}` : ""}</small>` : "<small>—</small>"}
+        ${r ? `<small>obrigatórias ${inteiro(r.feitas)}/${inteiro(r.base)}${r.extra ? ` · Extra ${inteiro(r.extraFeitas)}/${inteiro(r.extra)}` : ""} · órgãos novos ${inteiro(r.novosFeitos)}/${inteiro(r.novos)}</small>` : ""}</div>`;
     }).join("")}</div>`;
     return;
   }
@@ -175,6 +182,10 @@ function renderPlano() {
   const linhas = d.vendedores.map((v) => `<tr><td class="fa-vend">${escapeHtml(v.nome)}</td>${d.datas.map((dt) => {
     const cel = d.celulas[`${v.id}|${dt}`];
     const r = d.rotas[`${v.id}|${dt}`];
+    if (emBlocos(dt)) {
+      return `<td class="fa-cel fa-blocos ${dt === d.hoje ? "fa-hoje" : ""}" title="${escapeHtml(textoBlocos())} — o curso do dia não vale neste período">` +
+        `<span class="fa-chip fa-chip-bloco">2 × 25</span>` + (r ? `<span class="fa-rota">${inteiro(r.feitas)}/${inteiro(r.base)} · N ${inteiro(r.novosFeitos)}/${inteiro(r.novos)}</span>` : "") + "</td>";
+    }
     const passou = dt <= d.hoje && r;
     const abertos = opcoes.filter((c) => c.papel !== "curso" ? c.de <= dt && dt <= c.ate : c.de <= dt && dt <= c.ate);
     const sel = `<select data-pessoa="${v.id}" data-data="${dt}" ${passou ? "disabled" : ""} style="background:${cel ? corDe(cel.tipoId) : ""};color:#0b0e17">
@@ -185,7 +196,8 @@ function renderPlano() {
   }).join("")}</tr>`).join("");
   alvo.innerHTML = `<div class="fa-grade-wrap"><table class="fa-grade"><thead>${cab}</thead><tbody>${linhas}</tbody></table></div>`;
   document.getElementById("fa-rodape").textContent = "Cada célula mostra os cursos com captação aberta no dia. Borda tracejada = ajustada à mão (\"Gerar rascunho\" não a altera). " +
-    "Embaixo da célula: rota gerada, com feitas/obrigatórias e órgãos novos feitos/oferecidos.";
+    "Embaixo da célula: rota gerada, com feitas/obrigatórias e órgãos novos feitos/oferecidos." +
+    (d.blocos ? ` \"2 × 25\" (${ddmm(d.blocos.desde)}–${ddmm(d.blocos.ate)}): ${textoBlocos()}; o curso do dia não vale e a célula não é editável.` : "");
 }
 
 document.addEventListener("change", async (ev) => {
