@@ -75,6 +75,7 @@ aula-ai/
 ├── territorio.js    # território: referência PR/SC, casamento cidade→município, cobertura
 ├── prospeccao.js    # prospecção ativa: importação, tela de trabalho, carteiras, gerencial
 ├── cruzamento.js    # Fase 4: CDR × prospecção/Omie/matrículas (classe por ligação, painéis)
+├── caderno.js       # CADERNO DO DIA da Rota (migração 49): anotações por vendedor+data, contato novo a partir do item
 ├── rota.js          # Rota do dia: campanha por setor, geração 17h, bloqueio por telefone, baixa CDR/manual, painel
 ├── feriados.js      # feriados (migração 33): dia útil = seg–sex fora da tabela — Rota, metas e TV
 ├── fimdeano.js      # ROTA FINALIZAÇÃO DE ANO (migração 36): faixas alfabéticas, plano curso×dia, publicar, contador R$ 500 mil
@@ -117,6 +118,7 @@ aula-ai/
 │   ├── aula-view.js # visualização + links de exportação
 │   ├── central.js   # uploads, sincronização e histórico de ingestões
 │   ├── territorio.js # cobertura do casamento + revisão manual (Fase 1)
+│   ├── caderno.js   # caderno do dia ao lado da Rota + formulário de contato novo + seção 📒 na gaveta
 │   ├── rota.js      # aba Rota de /prospeccao (usa a tabela de js/prospeccao.js em "modo rota")
 │   └── login.js
 ├── aula-ai.db       # SQLite local (gerado em runtime, ignorado no git; produção: DB_PATH no volume)
@@ -251,7 +253,7 @@ igual ao do container que já roda. O `.dockerignore` barra também
 
 Esquema versionado por `PRAGMA user_version` (migrações em `db.js`, uma transação
 por versão; a migração 1 é o baseline idempotente — bancos novos e antigos passam
-pelo mesmo caminho). Versão atual: **48**. Migração que recria tabela referenciada
+pelo mesmo caminho). Versão atual: **49**. Migração que recria tabela referenciada
 por outras (`importacoes`, na 20 e na 43) é marcada com `desligarFk`: o runner desliga
 `foreign_keys` fora da transação, confere `foreign_key_check` ao fim e religa.
 
@@ -773,6 +775,8 @@ abandonado). Fase 1 = carga com fidelidade total:
 | `GET /api/prospeccao/marcacoes?uf=&usuario=` | admin: marcações de outro usuário na UF (só leitura); vendedor → 403 |
 | `POST /api/prospeccao/cdr/recruzar` | admin: reclassifica todas as ligações (derivado, idempotente) e devolve as contagens (+ `rota`: baixas pelo CDR refeitas) |
 | `GET /api/rota?data=&pessoa=` | rota do dia (`data` padrão = hoje em Brasília): `rota` (itens com baixa, `progresso`) + `contatos` no formato do payload da aba Trabalho (corte do vendedor igual); vendedor: só a própria (`pessoa` de outro = 404); admin sem `pessoa` = a primeira do dia, `pessoas` = quem tem rota |
+| `GET /api/rota/caderno?data=&pessoa=`, `POST /api/rota/caderno/notas`, `PATCH/DELETE …/notas/:id` | caderno do dia (caderno.js): vendedor lê e escreve o PRÓPRIO (de qualquer dia; `pessoa` de outro = 404); admin lê qualquer um e não escreve (403). Nota `{data, texto, rotaItemId?}`: o item tem de ser da rota do mesmo vendedor e da mesma data (404); PATCH `{texto}` e/ou `{rotaItemId \| null}`; DELETE = `apagada_em` (some da tela e da gaveta). GET traz `rotaGeradaAte` (contato novo só pode cair em rota depois dessa data) |
+| `POST /api/rota/caderno/contatos`, `GET /api/rota/caderno/setores?uf=\|item=`, `GET /api/rota/caderno/contato/:id` | contato novo `{rotaItemId, notaId?, responsavel, cargo, telefone, email, setor, jaFalei, confirmarDuplicado}` → 201; UF, município e órgão (entidade/CNPJ de órgão novo) vêm do item, consultor vazio, setor só entre as abas existentes (400), nome obrigatório; mesmo e-mail ou mesmo nome no mesmo município e setor → 409 com `duplicados` até `confirmarDuplicado`; `jaFalei` registra contato (canal ligação). Setores = abas da UF. `contato/:id` = anotações ligadas ao contato ou que o criaram, com o autor (gaveta) |
 | `DELETE /api/rota/itens/:id/baixa` | desfaz baixa MANUAL (a do CDR → 400); item de outro consultor (vendedor) = 404 |
 | `GET /api/rota/painel?data=` | admin: campanha (hoje / data / próxima geração / histórico), `rotasDia` com progresso, `estoque` da próxima geração (telefones, dias da equipe, por consultor e regional, `orfaos`, `semCarteira`), `acumulado` da campanha, `tipos` |
 | `POST /api/rota/campanha` | admin: `{fila: [ids na ordem] (vazia = encerrar), refazerFuturas, pessoaId?}` (`{tipoId}` sozinho = fila de um) → vale na próxima data útil sem rota; gera o que já for devido; tipo repetido/inativo → 400, inexistente → 404. Com `pessoaId` (migração 34): a campanha PRÓPRIA do vendedor (modo prioridade, sem regional); o "refazer" e a data valem só para as rotas dele; consultor inativo/inexistente → 404 |
@@ -2188,6 +2192,60 @@ alfabéticas valem nos dois blocos. Medição: `scripts/diagnostico-imersao.js`
   mostra os dois blocos no lugar do curso antigo. O progresso não mostra a
   Extra quando a rota não tem. `PUT /api/fim-de-ano/plano` numa data do
   período → 400 (antes, a célula mudava e refazia a rota à toa).
+
+### 🚧 Caderno do dia na Rota (2026-12-01, migração 49) — fase 1 de 2
+Origem: o Frederico pegou 3 contatos numa ligação e não tinha onde registrar;
+o playbook da Imersão pede anotar decisores e quem respondeu melhor. **Zero
+IA; não toca a geração da Rota.** Decisões do usuário (2026-12-01):
+- **Por vendedor + DATA** (a data da rota aberta), não por rota: rota refeita
+  apagaria o caderno. Lista de anotações (a mais nova em cima), texto livre,
+  salva sozinho ~0,8 s depois de parar de digitar (falha avisa, o texto fica,
+  tenta de novo; aviso ao sair com pendência). Cada anotação pode levar o item
+  selecionado: `rota_item_id` (SET NULL se a rota for refeita) + `contato_id`
+  + CÓPIA do contexto (rótulo, órgão, setor, município, regional) — o contexto
+  sobrevive à rota refeita. Painel ao lado da tabela na aba Rota, recolhível
+  (lembrado no navegador); teclas A (anotação) e C (contato novo).
+- **Depois do dia: só histórico, sem pendência.** A anotação ligada a um
+  contato (ou que o criou) aparece na GAVETA desse contato (seção 📒 Caderno,
+  Trabalho e Rota), para qualquer vendedor que veja o contato, com o nome do
+  autor (como o histórico já mostra) — quem ligar em janeiro lê o que foi
+  anotado em dezembro. Admin só lê o caderno.
+- **Contato novo** (`caderno.criarContato` → `prospeccao.criarContato` com
+  `opcoes`): UF, município e órgão do item; nome, cargo, telefone, e-mail e
+  setor (lista das abas existentes, padrão = a do item: aba nova nunca entra em
+  tipo de rota). **Consultor VAZIO** (com consultor, em janeiro um vendedor de
+  fora da regional tiraria o contato de todas as rotas); autor no histórico de
+  criação ("criado por X pelo caderno da rota de dd/mm, a partir do item N:
+  Prefeitura de Y — SETOR"). **"Já falei com ele agora" vem DESMARCADO**: os
+  indicados ainda não foram abordados, e marcado os seguraria 30 dias fora da
+  rota. "Salvar e outro" mantém o setor. Duplicado = mesmo e-mail ou mesmo nome
+  no mesmo município e setor (o telefone não: é quase sempre o geral da
+  prefeitura) → aviso, "criar assim mesmo". Como todo contato manual, marca
+  `editado_em` (a aba passa a ser recusada na reimportação, salvo admin).
+- **O contato novo só pode cair na rota obrigatória depois das rotas já
+  geradas** (01–15/12 estão todas geradas; não se mexe na geração da migração
+  48): a tela diz isso e diz que ele já aparece na aba Trabalho para ligar por
+  conta própria.
+- Celular: só o caderno (vai para baixo da tabela) e o cadastro (tela cheia,
+  uma coluna) foram ajustados; a tabela da Rota fica como está.
+- Conferido numa cópia com o plano publicado (02/12): corte por vendedor (404),
+  admin só lê (403 e tela só leitura), item de outro dia recusado, 3 contatos de
+  uma anotação, duplicado avisado, setor inventado recusado, anotação mantida
+  depois de apagar a rota, apagar some da gaveta; no Chrome: anotar, salvar
+  sozinho, contato novo pela anotação, gaveta, aba Trabalho e 390 px.
+- **Tela estreita** (< 1700 px): a gaveta abrindo na Rota recolhe o caderno
+  sozinha, sem gravar preferência; fechando a gaveta, ele volta. Reabriu o
+  caderno com a gaveta aberta (botão ou tecla A)? Vale a escolha dele até sair
+  da página — não recolhe mais sozinho (decisão do usuário: ele está no
+  telefone, não pode brigar com painel).
+- **Texto fixo da Rota do dia** (`textoDicaRota` em js/rota.js; `rota.blocos`
+  no payload, só exibição): nos dias de dois blocos explica 1–25 Imersão
+  Executiva e 26–50 Agenda 1º trimestre, que as 50 contam para meta e prêmio,
+  que não há Rota Extra, o complemento e que os órgãos novos são a favor; nos
+  outros dias, a regra de sempre com a cota da rota. Antes dizia "as 45 do seu
+  setor; a Extra só a favor" também nos dias de blocos.
+- **Fase 2 (pendente)**: "Cadernos da semana" no painel da Rota do admin
+  (semana, por dia e vendedor, bloco, busca, contatos criados).
 
 ### Etapa 4 — Ideias futuras (a priorizar)
 - Multiusuário completo (cadastro/gestão de usuários — a base já existe na Etapa 0)

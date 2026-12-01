@@ -538,6 +538,7 @@ function selecionar(id, rolar = false) {
   trab.selecionado = id;
   if (anterior) rerenderLinha(anterior);
   if (id) rerenderLinha(id);
+  if (typeof cadernoSelecao === "function") cadernoSelecao(); // caderno do dia mostra o item selecionado
   if (rolar && id) {
     const idx = trab.filtradas.findIndex((o) => o.id === id);
     if (idx >= 0) {
@@ -770,8 +771,10 @@ async function abrirGaveta(id, historico = null) {
     ${o.observacoes ? `<p class="trab-obs-completa">${escapeHtml(o.observacoes)}</p>` : ""}
     <div class="trab-gaveta-acoes"><button type="button" class="btn-mini btn-primario" data-acao="registrar" data-id="${o.id}">📞 Registrar contato</button>
       <label class="trab-flag"><input type="checkbox" id="gaveta-oculta" ${o.linha_oculta ? "checked" : ""} /> oculta</label></div>
+    <h4 title="anotações do caderno do dia ligadas a este contato (de qualquer vendedor)">📒 Caderno</h4><div id="gaveta-caderno" class="texto-suave">carregando…</div>
     <h4>Histórico</h4><div id="gaveta-historico" class="texto-suave">carregando…</div>
     <h4 title="ligações do PABX (CDR) — só leitura, não altera o último contato">Ligações do PABX (CDR)</h4><div id="gaveta-cdr" class="texto-suave">carregando…</div>`;
+  if (typeof cadernoNaGaveta === "function") cadernoNaGaveta(id, "gaveta-caderno");
   try {
     const h = historico || (await chamarApi(`/api/prospeccao/contatos/${id}/historico`)).historico;
     document.getElementById("gaveta-historico").innerHTML = h.length

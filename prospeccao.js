@@ -1292,8 +1292,10 @@ function historicoDoContato(id, escopo = null) {
   ).all(Number(id));
 }
 
-// Novo contato manual
-function criarContato(dados, usuarioId, escopo = null) {
+// Novo contato manual. `opcoes` (uso interno, nunca vem do corpo da
+// requisição): `observacao` do histórico de criação e `fixos` (entidade e
+// cnpj copiados do item da rota pelo caderno — caderno.js)
+function criarContato(dados, usuarioId, escopo = null, opcoes = {}) {
   const uf = String(dados.uf || "").toUpperCase();
   if (!UFS_ACEITAS.includes(uf)) throw erro("UF inválida.");
   const setor = texto(dados.setor, 120);
@@ -1321,6 +1323,7 @@ function criarContato(dados, usuarioId, escopo = null) {
   }
   if (dados.codigo_ibge) Object.assign(base, EDITAVEIS.codigo_ibge(dados.codigo_ibge, linhaFalsa));
   else if (texto(dados.municipio_texto)) base.municipio_texto = texto(dados.municipio_texto, 200);
+  for (const k of ["entidade", "cnpj"]) if (opcoes.fixos?.[k]) base[k] = String(opcoes.fixos[k]).slice(0, 300);
   if (!base.municipio_texto && !base.responsavel && !base.telefone) throw erro("Informe ao menos município, responsável ou telefone.");
   const agora = new Date().toISOString();
   base.criado_em = agora; base.editado_em = agora; base.editado_por = usuarioId; base.contato_inexistente = base.contato_inexistente ?? 0;
@@ -1328,7 +1331,7 @@ function criarContato(dados, usuarioId, escopo = null) {
     const colunas = Object.keys(base);
     const info = db.prepare(`INSERT INTO contatos_ativo (${colunas.join(", ")}) VALUES (${colunas.map((c) => "@" + c).join(", ")})`).run(base);
     inserirHistorico.run({ contato_id: info.lastInsertRowid, tipo: "criacao", canal: null, campo: null, valor_anterior: null,
-      valor_novo: null, observacao: "criado na tela de trabalho", usuario_id: usuarioId, registrado_em: agora });
+      valor_novo: null, observacao: opcoes.observacao || "criado na tela de trabalho", usuario_id: usuarioId, registrado_em: agora });
     return info.lastInsertRowid;
   })();
   if (!base.codigo_ibge && base.municipio_texto) cruzarMunicipios(); // casa o texto livre como na importação

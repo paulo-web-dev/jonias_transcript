@@ -32,6 +32,7 @@ const territorio = require("./territorio.js");
 const prospeccao = require("./prospeccao.js");
 const cruzamento = require("./cruzamento.js");
 const rota = require("./rota.js");
+const caderno = require("./caderno.js");
 const fimDeAno = require("./fimdeano.js"); // ROTA FINALIZAÇÃO DE ANO (migração 36)
 const marketing = require("./marketing.js"); // MARKETING (migração 39)
 const planner = require("./planner.js"); // planner de conteúdo (migração 41)
@@ -1016,6 +1017,42 @@ app.get("/api/rota", (req, res) => {
   } catch (err) {
     responderErroRota("rota", err, res);
   }
+});
+
+// CADERNO DO DIA (migração 49, caderno.js): vendedor lê e escreve o próprio
+// caderno (de qualquer dia); admin só lê, de qualquer vendedor. Contato novo
+// a partir do item da rota: 409 com `duplicados` quando parece repetido.
+function responderErroCaderno(nome, err, res) {
+  if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message, ...(err.duplicados ? { duplicados: err.duplicados } : {}) });
+  responderErroRota(nome, err, res);
+}
+app.get("/api/rota/caderno", (req, res) => {
+  try { res.json(caderno.caderno({ pessoaId: req.query.pessoa, data: req.query.data }, escopoDe(req.usuario))); }
+  catch (err) { responderErroCaderno("rota/caderno", err, res); }
+});
+app.post("/api/rota/caderno/notas", (req, res) => {
+  try { res.status(201).json(caderno.criarNota(req.body || {}, req.usuario, escopoDe(req.usuario))); }
+  catch (err) { responderErroCaderno("rota/caderno/notas", err, res); }
+});
+app.patch("/api/rota/caderno/notas/:id", (req, res) => {
+  try { res.json(caderno.atualizarNota(req.params.id, req.body || {}, req.usuario, escopoDe(req.usuario))); }
+  catch (err) { responderErroCaderno("rota/caderno/notas/:id", err, res); }
+});
+app.delete("/api/rota/caderno/notas/:id", (req, res) => {
+  try { res.json(caderno.apagarNota(req.params.id, escopoDe(req.usuario))); }
+  catch (err) { responderErroCaderno("rota/caderno/notas/:id", err, res); }
+});
+app.get("/api/rota/caderno/setores", (req, res) => {
+  try { res.json({ setores: caderno.setoresDaUf(req.query.uf, req.query.item) }); }
+  catch (err) { responderErroCaderno("rota/caderno/setores", err, res); }
+});
+app.post("/api/rota/caderno/contatos", (req, res) => {
+  try { res.status(201).json(caderno.criarContato(req.body || {}, req.usuario, escopoDe(req.usuario))); }
+  catch (err) { responderErroCaderno("rota/caderno/contatos", err, res); }
+});
+app.get("/api/rota/caderno/contato/:id", (req, res) => {
+  try { res.json({ notas: caderno.notasDoContato(req.params.id, escopoDe(req.usuario)) }); }
+  catch (err) { responderErroCaderno("rota/caderno/contato/:id", err, res); }
 });
 
 app.delete("/api/rota/itens/:id/baixa", (req, res) => {

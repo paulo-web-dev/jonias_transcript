@@ -1095,6 +1095,8 @@ function rotaDoDia({ data, pessoaId }, usuario, escopo) {
       ? { curso: blocosDia.blocos.map((b) => `${b.nome} (${b.cota})`).join(" + "), turma: null, setor: blocosDia.blocos.map((b) => b.publico).join(" · ") }
       : dia?.curso ? { curso: dia.curso.curso, turma: dia.curso.turma, setor: dia.curso.setor } : null;
     rota.finalizacaoDeAno = true;
+    // só exibição (texto da tela): os blocos do dia, na ordem das posições
+    rota.blocos = blocosDia ? blocosDia.blocos.map((b) => ({ nome: b.nome, cota: b.cota, publico: b.publico })) : null;
     const ids = [...new Set([dia?.tipoId, ...itens.filter((i) => i.extra !== 2).map((i) => i.tipoId)].filter(Boolean))];
     for (const id of ids) for (const x of lerTipo(id)?.turmas || []) turmas.set(`${x.data}|${x.curso}`, x);
     // órgãos novos: o curso a oferecer sai dos "cursos aderentes" da planilha

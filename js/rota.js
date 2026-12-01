@@ -145,6 +145,7 @@ async function carregarRota({ manter = false } = {}) {
   rotaUi.data = d.data;
   if (d.rota) rotaUi.pessoa = String(d.rota.pessoaId);
   renderizarCabecalhoRota(d);
+  if (typeof cadernoCarregar === "function") cadernoCarregar(); // caderno do dia (js/caderno.js)
   if (trab.modo !== "rota") return;
   const topo = el.trabScroll.scrollTop, selecionado = trab.selecionado;
   if (!d.rota || !d.contatos) {
@@ -188,6 +189,7 @@ async function carregarRota({ manter = false } = {}) {
     if (selecionado && trab.porId.has(selecionado)) trab.selecionado = selecionado;
     renderizarJanela(true);
   }
+  if (typeof cadernoSelecao === "function") cadernoSelecao();
 }
 const recarregarRota = () => carregarRota({ manter: true });
 
@@ -237,7 +239,28 @@ function renderizarCabecalhoRota(d) {
   } else {
     aviso.classList.add("oculto");
   }
+  document.getElementById("rota-dica").innerHTML = textoDicaRota(r);
   atualizarProgressoRota();
+}
+
+// Texto fixo da Rota: nos dias de DOIS BLOCOS (migração 48) explica os blocos,
+// o que é obrigatório e que os órgãos novos são a favor; nos outros dias, a
+// regra de sempre com a cota da própria rota
+function textoDicaRota(r) {
+  const comum = ` A baixa vem sozinha quando o CDR do PABX é importado (ligação sua para o número, no dia da rota). Falou por WhatsApp ou o número não casou? <strong>dar baixa</strong>
+    (ou <kbd>R</kbd>) registra o contato. A tabela funciona como a aba Trabalho: edição, status, marcação <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>, detalhes <kbd>D</kbd>; o caderno ao lado anota (<kbd>A</kbd>) e cria contato novo (<kbd>C</kbd>).`;
+  if (r?.blocos?.length) {
+    let pos = 0;
+    const faixas = r.blocos.map((b) => { const de = pos + 1; pos += b.cota; return `<strong>${de}–${pos}: ${escapeHtml(b.nome)}</strong> (${escapeHtml(b.publico)})`; });
+    return `<strong>Hoje a rota tem ${pos} obrigatórias, em ${r.blocos.length} blocos de ${r.blocos[0].cota}</strong>: ${faixas.join(" e ")}. ` +
+      `<strong>As ${pos} contam para a meta e o prêmio</strong>: rota 100% é fechar os dois blocos. Não existe mais Rota Extra. ` +
+      `Quando um bloco acaba na sua faixa, ele completa com Licitações com IA e Turmas 2027 (aparecem no Setor da fila). ` +
+      `Os <strong>órgãos novos</strong> (N1, N2…, no fim da lista) são <strong>a favor</strong>: ofereça a Imersão Executiva; não contam contra você. ` +
+      `A aba Trabalho é livre.` + comum;
+  }
+  const cota = r?.cota ?? 45;
+  return `<strong>A Rota do dia é o que conta para a meta e o prêmio</strong> (as ${cota} obrigatórias; a Extra e os órgãos novos, quando houver, só a favor) — a aba Trabalho é livre. ` +
+    `Ligue na ordem: a rota agrupa os contatos por município e órgão, andando por cidades vizinhas.` + comum;
 }
 
 async function desfazerBaixaRota(contatoId) {

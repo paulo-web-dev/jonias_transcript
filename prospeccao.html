@@ -210,10 +210,25 @@
       </div>
       <div class="rota-blocos oculto" id="rota-blocos"></div>
       <p id="rota-aviso" class="conflito-aviso oculto"></p>
-      <p class="texto-suave trab-dicas"><strong>A Rota do dia é o que conta para a meta e o prêmio</strong> (as 45 do seu setor; a Extra só a favor) — a aba Trabalho é livre. Ligue na ordem: a rota agrupa os contatos por município e órgão, andando por cidades vizinhas. A baixa vem sozinha
-        quando o CDR do PABX é importado (ligação sua para o número, no dia da rota). Falou por WhatsApp ou o número não casou? <strong>dar baixa</strong>
-        (ou <kbd>R</kbd>) registra o contato. A tabela funciona como a aba Trabalho: edição, status, marcação <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>, detalhes <kbd>D</kbd>.</p>
-      <div id="rota-tabela"></div>
+      <p class="texto-suave trab-dicas" id="rota-dica"></p>
+      <div class="rota-com-caderno" id="rota-com-caderno">
+        <div id="rota-tabela"></div>
+        <aside class="caderno oculto" id="caderno" aria-label="Caderno do dia">
+          <div class="caderno-cab">
+            <h3>📒 Caderno do dia <span id="caderno-data" class="texto-suave"></span></h3>
+            <button type="button" class="btn-mini" id="caderno-recolher" title="recolher o caderno">⟩</button>
+          </div>
+          <div id="caderno-corpo">
+            <div class="caderno-selecionado" id="caderno-selecionado"></div>
+            <div class="caderno-acoes" id="caderno-acoes">
+              <button type="button" class="btn-mini btn-primario" id="caderno-nova" title="anotação nova, ligada ao item selecionado (tecla A)">+ Anotação <kbd>A</kbd></button>
+              <button type="button" class="btn-mini" id="caderno-contato" title="contato novo no órgão do item selecionado (tecla C)">+ Contato novo <kbd>C</kbd></button>
+            </div>
+            <div id="caderno-lista" class="caderno-lista"></div>
+            <p class="texto-suave caderno-dica" id="caderno-dica"></p>
+          </div>
+        </aside>
+      </div>
     </section>
 
     <!-- ===================== TRABALHO ===================== -->
@@ -371,11 +386,37 @@
         </div>
       </div>
     </div>
+    <div id="modal-caderno-contato" class="modal oculto">
+      <div class="modal-caixa caderno-modal">
+        <div class="modal-cabecalho"><h3>Contato novo</h3><button type="button" class="btn-fechar" data-fechar="modal-caderno-contato">✕</button></div>
+        <div class="modal-conteudo">
+          <p class="caderno-origem" id="cc-origem"></p>
+          <div class="trab-form">
+            <label class="campo"><span>Nome *</span><input type="text" id="cc-nome" class="campo-select" autocomplete="off" /></label>
+            <label class="campo"><span>Cargo</span><input type="text" id="cc-cargo" class="campo-select" autocomplete="off" /></label>
+            <label class="campo"><span>Telefone</span><input type="tel" id="cc-telefone" class="campo-select" placeholder="(45) 3000-0000" autocomplete="off" /></label>
+            <label class="campo"><span>E-mail</span><input type="email" id="cc-email" class="campo-select" autocomplete="off" /></label>
+            <label class="campo campo-largo"><span>Setor (aba)</span><select id="cc-setor" class="campo-select"></select></label>
+          </div>
+          <label class="trab-flag caderno-jafalei"><input type="checkbox" id="cc-jafalei" /> já falei com ele agora
+            <small class="texto-suave">(registra o contato no histórico; ele fica 30 dias fora da rota)</small></label>
+          <div id="cc-duplicados" class="caderno-duplicados oculto"></div>
+          <p class="texto-suave caderno-aviso-rota" id="cc-aviso-rota"></p>
+          <p id="cc-erro" class="login-erro oculto"></p>
+        </div>
+        <div class="modal-rodape">
+          <button type="button" class="btn btn-secundario" data-fechar="modal-caderno-contato">Cancelar</button>
+          <button type="button" class="btn btn-secundario" id="cc-salvar-outro" title="salva e deixa o formulário aberto para o próximo (mantém o setor)">Salvar e outro</button>
+          <button type="button" class="btn btn-primario" id="cc-salvar">Salvar contato</button>
+        </div>
+      </div>
+    </div>
   </main>
 
   <div id="aviso" class="aviso" role="status"></div>
   <script src="/js/nav.js"></script>
   <script src="/js/prospeccao.js"></script>
   <script src="/js/rota.js"></script>
+  <script src="/js/caderno.js"></script>
 </body>
 </html>

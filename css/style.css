@@ -2253,3 +2253,57 @@ body:not(.mk-admin) .so-admin-mk { display: none; }
 .tv-fora-aviso h2 { font-size: 3.6vw; color: var(--amarelo); }
 .tv-fora-motivo { font-size: 2.4vw; font-weight: 700; color: var(--texto); max-width: 80vw; }
 .tv-fora-dica { font-size: 1.6vw; color: var(--texto-suave); max-width: 70vw; }
+
+/* ---------- Caderno do dia na Rota (migração 49) ---------- */
+.rota-com-caderno { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0.8rem; align-items: start; }
+.rota-com-caderno.caderno-fechado { grid-template-columns: minmax(0, 1fr) 44px; }
+.rota-com-caderno.sem-caderno { grid-template-columns: minmax(0, 1fr); }
+.caderno { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow: auto; background: var(--fundo-painel); border: 1px solid var(--borda-painel);
+  border-radius: 12px; padding: 0.7rem 0.8rem; font-size: 0.85rem; }
+.caderno-cab { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }
+.caderno-cab h3 { font-size: 0.95rem; margin: 0; }
+.caderno-fechado .caderno { padding: 0.5rem 0.3rem; }
+.caderno-fechado .caderno-cab h3 { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 0.85rem; white-space: nowrap; }
+.caderno-fechado .caderno-cab { flex-direction: column-reverse; }
+.caderno-fechado #caderno-corpo { display: none; }
+.caderno-selecionado { margin: 0.5rem 0; padding: 0.45rem 0.55rem; border-radius: 8px; background: rgba(255, 255, 255, 0.04); border: 1px dashed var(--borda-painel); line-height: 1.35; }
+.caderno-acoes { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
+.caderno-acoes kbd, .caderno-nota kbd { font-size: 0.7rem; }
+.caderno-lista { display: flex; flex-direction: column; gap: 0.6rem; }
+.caderno-nota { border: 1px solid var(--borda-painel); border-radius: 10px; padding: 0.5rem; background: rgba(255, 255, 255, 0.02); }
+.caderno-nota textarea { width: 100%; min-height: 4.5rem; resize: vertical; font: inherit; color: var(--texto); background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--borda-painel); border-radius: 8px; padding: 0.4rem 0.5rem; box-sizing: border-box; }
+.caderno-nota textarea:focus { outline: none; border-color: var(--acento-2); }
+.caderno-nota textarea[readonly] { background: transparent; border-style: dashed; }
+.caderno-chip { display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; margin-bottom: 0.35rem; padding: 0.15rem 0.45rem; border-radius: 999px;
+  background: rgba(56, 214, 224, 0.12); border: 1px solid rgba(56, 214, 224, 0.35); font-size: 0.76rem; cursor: pointer; }
+.caderno-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.caderno-chip.sem-item { background: rgba(255, 255, 255, 0.05); border-color: var(--borda-painel); cursor: default; }
+.caderno-chip button { background: none; border: 0; color: var(--texto-suave); cursor: pointer; padding: 0 0.1rem; font-size: 0.85rem; }
+.caderno-rodape { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.3rem; margin-top: 0.3rem; font-size: 0.75rem; }
+.caderno-rodape .caderno-salvo.erro { color: var(--vermelho, #ff5c72); }
+.caderno-contatos { margin: 0.35rem 0 0; padding: 0; list-style: none; font-size: 0.78rem; }
+.caderno-contatos li::before { content: "👤 "; }
+.caderno-dica { font-size: 0.75rem; margin-top: 0.7rem; }
+.caderno-origem { margin: 0 0 0.8rem; padding: 0.5rem 0.7rem; border-radius: 8px; background: rgba(56, 214, 224, 0.08); border: 1px solid rgba(56, 214, 224, 0.25); }
+.caderno-jafalei { display: block; margin-top: 0.6rem; }
+.caderno-duplicados { margin-top: 0.7rem; padding: 0.5rem 0.7rem; border-radius: 8px; background: rgba(255, 200, 87, 0.1); border: 1px solid rgba(255, 200, 87, 0.4); font-size: 0.85rem; }
+.caderno-duplicados ul { margin: 0.3rem 0; padding-left: 1.1rem; }
+.caderno-aviso-rota { font-size: 0.8rem; margin-top: 0.7rem; }
+.gaveta-caderno { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+.gaveta-caderno li { border-left: 3px solid var(--acento-2); padding: 0.2rem 0 0.2rem 0.5rem; }
+.gaveta-caderno p { margin: 0.15rem 0 0; white-space: pre-wrap; color: var(--texto); }
+@media (max-width: 1100px) {
+  .rota-com-caderno, .rota-com-caderno.caderno-fechado { grid-template-columns: minmax(0, 1fr); }
+  .caderno { position: static; max-height: none; }
+  .caderno-fechado .caderno-cab h3 { writing-mode: horizontal-tb; transform: none; }
+  .caderno-fechado .caderno-cab { flex-direction: row; }
+}
+@media (max-width: 700px) {
+  #modal-caderno-contato { padding: 0; align-items: stretch; }
+  #modal-caderno-contato .modal-caixa { width: 100%; max-height: none; height: 100%; border-radius: 0; }
+  #modal-caderno-contato .modal-conteudo { overflow: auto; flex: 1; }
+  #modal-caderno-contato .trab-form { grid-template-columns: 1fr; }
+  #modal-caderno-contato input, #modal-caderno-contato select { font-size: 16px; }
+  .caderno-nota textarea { font-size: 16px; }
+}

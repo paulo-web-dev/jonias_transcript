@@ -2499,6 +2499,41 @@ const MIGRACOES = [
       (comBaixa.length ? `; mantidas (já com baixa): ${comBaixa.map((r) => `${r.nome} ${r.data}`).join(", ")}` : "") + ".");
     if (!publicado) console.warn("⚠ migração 48: o plano de fim de ano NÃO está publicado — os blocos só valem depois de publicar em /fim-de-ano.");
   },
+
+  // 49 — CADERNO DO DIA na Rota (decisões do usuário, 2026-12-01): anotações
+  // por VENDEDOR + DATA (não por rota: rota refeita apagaria o caderno), cada
+  // uma opcionalmente ligada ao item da rota selecionado. O item pode sumir
+  // (rota refeita → SET NULL); `contato_id` e a cópia do contexto ficam.
+  // Apagar = `apagada_em` (o admin ainda lê). `caderno_contatos` = contatos
+  // criados a partir da anotação. Só tabelas novas: nada existente muda.
+  () => {
+    db.exec(`
+      CREATE TABLE caderno_notas (
+        id            INTEGER PRIMARY KEY,
+        pessoa_id     INTEGER NOT NULL REFERENCES pessoas(id),
+        data          TEXT NOT NULL CHECK (data GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+        texto         TEXT NOT NULL DEFAULT '',
+        rota_item_id  INTEGER REFERENCES rota_itens(id) ON DELETE SET NULL,
+        contato_id    INTEGER REFERENCES contatos_ativo(id) ON DELETE SET NULL,
+        contexto_json TEXT,
+        criado_em     TEXT NOT NULL,
+        atualizado_em TEXT NOT NULL,
+        usuario_id    INTEGER NOT NULL REFERENCES usuarios(id),
+        apagada_em    TEXT
+      );
+      CREATE INDEX idx_caderno_pessoa_data ON caderno_notas(pessoa_id, data);
+      CREATE INDEX idx_caderno_contato ON caderno_notas(contato_id);
+      CREATE INDEX idx_caderno_item ON caderno_notas(rota_item_id);
+      CREATE TABLE caderno_contatos (
+        nota_id    INTEGER NOT NULL REFERENCES caderno_notas(id),
+        contato_id INTEGER NOT NULL REFERENCES contatos_ativo(id),
+        criado_em  TEXT NOT NULL,
+        PRIMARY KEY (nota_id, contato_id)
+      );
+      CREATE INDEX idx_caderno_contatos_contato ON caderno_contatos(contato_id);
+    `);
+    console.log("migração 49: caderno do dia da Rota (caderno_notas, caderno_contatos).");
+  },
 ];
 
 // Migração marcada com `desligarFk` recria uma tabela referenciada por outras:
