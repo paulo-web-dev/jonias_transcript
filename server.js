@@ -302,6 +302,7 @@ const PREFIXOS_SO_ADMIN = [
   "/api/prospeccao/status", "/api/territorio/cobertura", "/api/territorio/pendencias",
   "/api/territorio/apelidos", "/api/resumo",
   "/api/rota/painel", "/api/rota/campanha", "/api/rota/gerar", "/api/rota/config", "/api/rota/tipos", "/api/feriados",
+  "/api/rota/cadernos",
 ];
 app.use("/api", (req, res, next) => {
   const caminho = req.originalUrl.split("?")[0];
@@ -1041,6 +1042,11 @@ app.patch("/api/rota/caderno/notas/:id", (req, res) => {
 app.delete("/api/rota/caderno/notas/:id", (req, res) => {
   try { res.json(caderno.apagarNota(req.params.id, escopoDe(req.usuario))); }
   catch (err) { responderErroCaderno("rota/caderno/notas/:id", err, res); }
+});
+// Fase 2: "Cadernos da semana" no painel da Rota — só admin (PREFIXOS_SO_ADMIN)
+app.get("/api/rota/cadernos", (req, res) => {
+  try { res.json(caderno.cadernosDaSemana(req.query.semana, rota.agoraBrasilia().data)); }
+  catch (err) { responderErroCaderno("rota/cadernos", err, res); }
 });
 app.get("/api/rota/caderno/setores", (req, res) => {
   try { res.json({ setores: caderno.setoresDaUf(req.query.uf, req.query.item) }); }

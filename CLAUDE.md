@@ -75,7 +75,7 @@ aula-ai/
 ├── territorio.js    # território: referência PR/SC, casamento cidade→município, cobertura
 ├── prospeccao.js    # prospecção ativa: importação, tela de trabalho, carteiras, gerencial
 ├── cruzamento.js    # Fase 4: CDR × prospecção/Omie/matrículas (classe por ligação, painéis)
-├── caderno.js       # CADERNO DO DIA da Rota (migração 49): anotações por vendedor+data, contato novo a partir do item
+├── caderno.js       # CADERNO DO DIA da Rota (migração 49): anotações por vendedor+data, contato novo a partir do item, Cadernos da semana (admin)
 ├── rota.js          # Rota do dia: campanha por setor, geração 17h, bloqueio por telefone, baixa CDR/manual, painel
 ├── feriados.js      # feriados (migração 33): dia útil = seg–sex fora da tabela — Rota, metas e TV
 ├── fimdeano.js      # ROTA FINALIZAÇÃO DE ANO (migração 36): faixas alfabéticas, plano curso×dia, publicar, contador R$ 500 mil
@@ -777,6 +777,7 @@ abandonado). Fase 1 = carga com fidelidade total:
 | `GET /api/rota?data=&pessoa=` | rota do dia (`data` padrão = hoje em Brasília): `rota` (itens com baixa, `progresso`) + `contatos` no formato do payload da aba Trabalho (corte do vendedor igual); vendedor: só a própria (`pessoa` de outro = 404); admin sem `pessoa` = a primeira do dia, `pessoas` = quem tem rota |
 | `GET /api/rota/caderno?data=&pessoa=`, `POST /api/rota/caderno/notas`, `PATCH/DELETE …/notas/:id` | caderno do dia (caderno.js): vendedor lê e escreve o PRÓPRIO (de qualquer dia; `pessoa` de outro = 404); admin lê qualquer um e não escreve (403). Nota `{data, texto, rotaItemId?}`: o item tem de ser da rota do mesmo vendedor e da mesma data (404); PATCH `{texto}` e/ou `{rotaItemId \| null}`; DELETE = `apagada_em` (some da tela e da gaveta). GET traz `rotaGeradaAte` (contato novo só pode cair em rota depois dessa data) |
 | `POST /api/rota/caderno/contatos`, `GET /api/rota/caderno/setores?uf=\|item=`, `GET /api/rota/caderno/contato/:id` | contato novo `{rotaItemId, notaId?, responsavel, cargo, telefone, email, setor, jaFalei, confirmarDuplicado}` → 201; UF, município e órgão (entidade/CNPJ de órgão novo) vêm do item, consultor vazio, setor só entre as abas existentes (400), nome obrigatório; mesmo e-mail ou mesmo nome no mesmo município e setor → 409 com `duplicados` até `confirmarDuplicado`; `jaFalei` registra contato (canal ligação). Setores = abas da UF. `contato/:id` = anotações ligadas ao contato ou que o criaram, com o autor (gaveta) |
+| `GET /api/rota/cadernos?semana=` | admin (fase 2 do caderno): anotações da semana (seg–dom da data; padrão = hoje em Brasília) de todos os vendedores — `dias`, `pessoas` (por dia: notas e contatos criados; quem tem rota na semana entra com zero), `blocos`, `totais`, `notas` (com autor, contexto, `bloco` derivado e contatos criados); vendedor → 403 |
 | `DELETE /api/rota/itens/:id/baixa` | desfaz baixa MANUAL (a do CDR → 400); item de outro consultor (vendedor) = 404 |
 | `GET /api/rota/painel?data=` | admin: campanha (hoje / data / próxima geração / histórico), `rotasDia` com progresso, `estoque` da próxima geração (telefones, dias da equipe, por consultor e regional, `orfaos`, `semCarteira`), `acumulado` da campanha, `tipos` |
 | `POST /api/rota/campanha` | admin: `{fila: [ids na ordem] (vazia = encerrar), refazerFuturas, pessoaId?}` (`{tipoId}` sozinho = fila de um) → vale na próxima data útil sem rota; gera o que já for devido; tipo repetido/inativo → 400, inexistente → 404. Com `pessoaId` (migração 34): a campanha PRÓPRIA do vendedor (modo prioridade, sem regional); o "refazer" e a data valem só para as rotas dele; consultor inativo/inexistente → 404 |
@@ -2193,7 +2194,7 @@ alfabéticas valem nos dois blocos. Medição: `scripts/diagnostico-imersao.js`
   Extra quando a rota não tem. `PUT /api/fim-de-ano/plano` numa data do
   período → 400 (antes, a célula mudava e refazia a rota à toa).
 
-### 🚧 Caderno do dia na Rota (2026-12-01, migração 49) — fase 1 de 2
+### ✅ Caderno do dia na Rota (2026-12-01, migração 49; fase 2 em 2026-12-07)
 Origem: o Frederico pegou 3 contatos numa ligação e não tinha onde registrar;
 o playbook da Imersão pede anotar decisores e quem respondeu melhor. **Zero
 IA; não toca a geração da Rota.** Decisões do usuário (2026-12-01):
@@ -2244,8 +2245,19 @@ IA; não toca a geração da Rota.** Decisões do usuário (2026-12-01):
   que não há Rota Extra, o complemento e que os órgãos novos são a favor; nos
   outros dias, a regra de sempre com a cota da rota. Antes dizia "as 45 do seu
   setor; a Extra só a favor" também nos dias de blocos.
-- **Fase 2 (pendente)**: "Cadernos da semana" no painel da Rota do admin
-  (semana, por dia e vendedor, bloco, busca, contatos criados).
+- **Fase 2 — "Cadernos da semana"** (2026-12-07, sem migração): bloco 📒
+  no painel da Rota do admin, só leitura (`cadernosDaSemana` em caderno.js,
+  `GET /api/rota/cadernos?semana=` — prefixo em `PREFIXOS_SO_ADMIN`, vendedor
+  403). Semana de segunda a domingo (‹ › e "esta semana"; sábado/domingo só
+  aparecem com anotação). Grade vendedor × dia com anotações e contatos
+  criados (quem tem rota na semana aparece mesmo com zero; clicar filtra),
+  filtros por vendedor, dia, bloco e "só com contato criado", busca sem acento
+  no texto, órgão, município, setor e contatos criados. Anotação em branco sem
+  contato criado fica de fora. **Bloco** derivado do rótulo copiado do item
+  (só exibição): N = Órgãos novos, E = Rota Extra, posição ≤ cota do bloco 1
+  = 1º bloco, senão 2º (`fimdeano.blocosEm(data)`), fora do período = "Rota",
+  sem item = "sem item". "abrir a rota" abre a rota e o caderno do vendedor
+  naquele dia.
 
 ### Etapa 4 — Ideias futuras (a priorizar)
 - Multiusuário completo (cadastro/gestão de usuários — a base já existe na Etapa 0)

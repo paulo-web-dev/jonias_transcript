@@ -272,4 +272,79 @@ function criarContato(corpo, usuario, escopo) {
   return { contato: { id: novoId, responsavel, cargo, setor, uf: it.uf, municipio: ctx.municipio }, registrado, nota: nota ? lerNota(nota.id) : null };
 }
 
-module.exports = { caderno, notasDoContato, criarNota, atualizarNota, apagarNota, setoresDaUf, criarContato };
+// ---------- Cadernos da semana (fase 2, admin) ----------
+
+// segunda-feira da semana da data (AAAA-MM-DD)
+function segundaDe(iso) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+function somarDias(iso, n) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Bloco da anotação, pelo rótulo copiado do item: N = órgão novo, E = Rota
+// Extra; posição numérica nos dias de dois blocos (migração 48) = bloco 1 até
+// a cota dele, bloco 2 depois; fora disso, "Rota". Só exibição.
+function blocoDaNota(data, ctx, blocosEm) {
+  if (!ctx || !ctx.rotulo) return "sem item";
+  if (ctx.rotulo.startsWith("N")) return "Órgãos novos";
+  if (ctx.rotulo.startsWith("E")) return "Rota Extra";
+  const b = blocosEm(data);
+  const pos = Number(ctx.rotulo);
+  if (b && b.blocos?.length && Number.isInteger(pos)) {
+    let ate = 0;
+    for (const x of b.blocos) { ate += x.cota; if (pos <= ate) return x.nome; }
+  }
+  return "Rota";
+}
+
+// Todas as anotações da semana (segunda a domingo), de todos os vendedores:
+// só admin (prefixo em PREFIXOS_SO_ADMIN). Anotação em branco sem contato
+// criado fica de fora (é a anotação que o vendedor abriu e não escreveu).
+// Quem tem rota na semana aparece mesmo sem nenhuma anotação: o zero diz algo.
+function cadernosDaSemana(semana, hoje) {
+  const base = RE_DATA.test(String(semana || "")) ? semana : hoje;
+  const de = segundaDe(base), ate = somarDias(de, 6);
+  const { blocosEm } = require("./fimdeano.js"); // carga tardia (fimdeano ↔ rota)
+  const notas = db.prepare(
+    `SELECT n.*, p.nome autor FROM caderno_notas n JOIN pessoas p ON p.id = n.pessoa_id
+     WHERE n.apagada_em IS NULL AND n.data BETWEEN ? AND ?
+       AND (TRIM(n.texto) <> '' OR EXISTS (SELECT 1 FROM caderno_contatos cc WHERE cc.nota_id = n.id))
+     ORDER BY n.data, p.nome, n.criado_em, n.id`).all(de, ate);
+  const criados = contatosCriados(notas.map((n) => n.id));
+  const pessoas = new Map();
+  const pessoa = (id, nome) => {
+    if (!pessoas.has(id)) pessoas.set(id, { pessoaId: id, nome, notas: 0, contatos: 0, diasComRota: 0, porDia: {} });
+    return pessoas.get(id);
+  };
+  for (const r of db.prepare(
+    `SELECT r.pessoa_id id, p.nome, COUNT(*) dias FROM rotas r JOIN pessoas p ON p.id = r.pessoa_id
+     WHERE r.data BETWEEN ? AND ? GROUP BY r.pessoa_id`).all(de, ate)) pessoa(r.id, r.nome).diasComRota = r.dias;
+  const lista = notas.map((n) => {
+    const m = montarNota(n, criados);
+    const p = pessoa(n.pessoa_id, n.autor);
+    const dia = (p.porDia[n.data] ||= { notas: 0, contatos: 0 });
+    p.notas++; dia.notas++;
+    p.contatos += m.contatos.length; dia.contatos += m.contatos.length;
+    return { ...m, pessoaId: n.pessoa_id, autor: n.autor, bloco: blocoDaNota(n.data, m.contexto, blocosEm) };
+  });
+  const dias = [];
+  for (let i = 0; i < 7; i++) {
+    const d = somarDias(de, i);
+    // sábado e domingo só aparecem se alguém anotou neles
+    if (i < 5 || lista.some((n) => n.data === d)) dias.push(d);
+  }
+  return {
+    semanaDe: de, semanaAte: ate, hoje, dias,
+    pessoas: [...pessoas.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+    blocos: [...new Set(lista.map((n) => n.bloco))],
+    totais: { notas: lista.length, contatos: lista.reduce((s, n) => s + n.contatos.length, 0), comItem: lista.filter((n) => n.contexto).length },
+    notas: lista,
+  };
+}
+
+module.exports = { caderno, notasDoContato, criarNota, atualizarNota, apagarNota, setoresDaUf, criarContato, cadernosDaSemana };

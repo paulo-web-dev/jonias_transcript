@@ -391,3 +391,140 @@ async function cadernoNaGaveta(contatoId, alvoId) {
     alvo.textContent = "não foi possível carregar as anotações";
   }
 }
+
+// ======================================================================
+// Cadernos da semana (fase 2) — painel da Rota do admin, só leitura
+// ======================================================================
+const cadsem = { semana: "", dados: null, lido: false, pessoa: "", dia: "", bloco: "", busca: "", soContatos: false };
+const cadsemEl = {
+  bloco: document.getElementById("cadsem-bloco"), resumo: document.getElementById("cadsem-resumo"), semana: document.getElementById("cadsem-semana"),
+  pessoa: document.getElementById("cadsem-pessoa"), dia: document.getElementById("cadsem-dia"), blocoSel: document.getElementById("cadsem-bloco-sel"),
+  busca: document.getElementById("cadsem-busca"), contatos: document.getElementById("cadsem-contatos"),
+  grade: document.getElementById("cadsem-grade"), lista: document.getElementById("cadsem-lista"),
+};
+const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+const diaCurto = (iso) => `${DIAS_SEMANA[new Date(`${iso}T12:00:00Z`).getUTCDay()]} ${dataBr(iso).slice(0, 5)}`;
+const cadsemLido = () => cadsem.lido;
+const semNorm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+async function cadernosSemanaCarregar() {
+  if (!cadsemEl.bloco) return;
+  cadsem.lido = true;
+  try {
+    const d = await chamarApi(`/api/rota/cadernos${cadsem.semana ? `?semana=${cadsem.semana}` : ""}`);
+    cadsem.dados = d;
+    cadsem.semana = d.semanaDe;
+    if (cadsem.dia && !d.dias.includes(cadsem.dia)) cadsem.dia = "";
+    if (cadsem.bloco && !d.blocos.includes(cadsem.bloco)) cadsem.bloco = "";
+    cadsemEl.semana.textContent = `${dataBr(d.semanaDe)} a ${dataBr(d.semanaAte)}`;
+    cadsemEl.resumo.textContent = `— ${d.totais.notas} anotação(ões) · ${d.totais.contatos} contato(s) criado(s)`;
+    cadsemEl.pessoa.innerHTML = `<option value="">todos os vendedores</option>` +
+      d.pessoas.map((p) => `<option value="${p.pessoaId}" ${String(p.pessoaId) === cadsem.pessoa ? "selected" : ""}>${escapeHtml(p.nome)}</option>`).join("");
+    cadsemEl.dia.innerHTML = `<option value="">a semana toda</option>` +
+      d.dias.map((x) => `<option value="${x}" ${x === cadsem.dia ? "selected" : ""}>${escapeHtml(diaCurto(x))}</option>`).join("");
+    cadsemEl.blocoSel.innerHTML = `<option value="">todos os blocos</option>` +
+      d.blocos.map((b) => `<option ${b === cadsem.bloco ? "selected" : ""}>${escapeHtml(b)}</option>`).join("");
+    cadsemRender();
+  } catch (e) {
+    cadsemEl.lista.innerHTML = `<p class="login-erro">⚠ ${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function cadsemFiltradas() {
+  const d = cadsem.dados;
+  const termos = semNorm(cadsem.busca).split(/\s+/).filter(Boolean);
+  return d.notas.filter((n) => {
+    if (cadsem.pessoa && String(n.pessoaId) !== cadsem.pessoa) return false;
+    if (cadsem.dia && n.data !== cadsem.dia) return false;
+    if (cadsem.bloco && n.bloco !== cadsem.bloco) return false;
+    if (cadsem.soContatos && !n.contatos.length) return false;
+    if (!termos.length) return true;
+    const c = n.contexto || {};
+    const alvo = semNorm([n.texto, n.autor, n.bloco, c.tipo, c.setor, c.entidade, c.municipio, c.regional, c.responsavel,
+      ...n.contatos.flatMap((x) => [x.responsavel, x.cargo, x.setor])].join(" "));
+    return termos.every((t) => alvo.includes(t));
+  });
+}
+
+function marcarBusca(texto) {
+  const html = escapeHtml(texto);
+  const termos = semNorm(cadsem.busca).split(/\s+/).filter((t) => t.length >= 2);
+  if (!termos.length) return html;
+  // marca só quando o termo aparece igual (sem acento não casa com acento aqui: é só realce)
+  const re = new RegExp(`(${termos.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+  return html.replace(/(<[^>]*>)|([^<]+)/g, (m, tag, txt) => tag || txt.replace(re, "<mark>$1</mark>"));
+}
+
+function cadsemRender() {
+  const d = cadsem.dados;
+  // grade vendedor × dia: anotações (e contatos criados); clicar filtra
+  const cel = (n, c, attrs, ativa) => `<td class="cadsem-cel ${n ? "" : "cadsem-zero"} ${ativa ? "cadsem-ativa" : ""}" ${attrs}>${n ? `${n}${c ? ` <small title="contatos criados">· ${c} 👤</small>` : ""}` : "—"}</td>`;
+  cadsemEl.grade.querySelector("thead").innerHTML = `<tr><th style="text-align:left">Vendedor</th>${d.dias.map((x) => `<th>${escapeHtml(diaCurto(x))}</th>`).join("")}<th>Semana</th><th title="dias com rota na semana">Dias com rota</th></tr>`;
+  cadsemEl.grade.querySelector("tbody").innerHTML = d.pessoas.map((p) => `<tr class="sem-clique">
+      <td style="text-align:left">${escapeHtml(p.nome)}</td>
+      ${d.dias.map((x) => cel(p.porDia[x]?.notas || 0, p.porDia[x]?.contatos || 0, `data-pessoa="${p.pessoaId}" data-dia="${x}"`, String(p.pessoaId) === cadsem.pessoa && x === cadsem.dia)).join("")}
+      ${cel(p.notas, p.contatos, `data-pessoa="${p.pessoaId}" data-dia=""`, String(p.pessoaId) === cadsem.pessoa && !cadsem.dia)}
+      <td>${p.diasComRota || "—"}</td></tr>`).join("") ||
+    `<tr class="sem-clique"><td colspan="${d.dias.length + 3}" class="texto-suave">Ninguém com rota ou anotação nesta semana.</td></tr>`;
+
+  const notas = cadsemFiltradas();
+  if (!notas.length) {
+    cadsemEl.lista.innerHTML = `<p class="texto-suave">${d.notas.length ? "Nenhuma anotação com esses filtros." : "Nenhuma anotação nesta semana."}</p>`;
+    return;
+  }
+  const partes = [];
+  let diaAtual = null;
+  for (const n of notas) {
+    if (n.data !== diaAtual) { diaAtual = n.data; partes.push(`<h3 class="cadsem-dia">${escapeHtml(diaCurto(n.data))}</h3>`); }
+    const c = n.contexto;
+    const contatos = n.contatos.length
+      ? `<ul class="caderno-contatos">${n.contatos.map((x) => `<li>contato criado: ${marcarBusca(x.responsavel || "—")}${x.cargo ? ` (${marcarBusca(x.cargo)})` : ""} <span class="texto-suave">— ${escapeHtml(x.setor)}</span></li>`).join("")}</ul>` : "";
+    partes.push(`<div class="cadsem-nota">
+      <div class="cadsem-cab"><strong>${escapeHtml(n.autor)}</strong>
+        <span class="chip" title="bloco da rota em que estava o item">${escapeHtml(n.bloco)}</span>
+        ${c ? `<span>${marcarBusca(descreverContexto(c))}</span>${c.tipo ? ` <span class="texto-suave">· ${escapeHtml(c.tipo)}</span>` : ""}${c.regional ? ` <span class="texto-suave">· ${escapeHtml([c.uf, c.regional].filter(Boolean).join(" "))}</span>` : ""}` : ""}
+        <span class="texto-suave">${escapeHtml(horaCurta(n.criadoEm))}${n.atualizadoEm && n.atualizadoEm !== n.criadoEm ? ` · editada ${escapeHtml(horaCurta(n.atualizadoEm))}` : ""}</span>
+        <button type="button" class="btn-mini cadsem-abrir" data-abrir-pessoa="${n.pessoaId}" data-abrir-data="${n.data}" title="abrir a rota e o caderno deste vendedor neste dia">abrir a rota</button></div>
+      ${n.texto.trim() ? `<p class="cadsem-texto">${marcarBusca(n.texto)}</p>` : ""}
+      ${contatos}</div>`);
+  }
+  cadsemEl.lista.innerHTML = `<p class="texto-suave">${notas.length} de ${d.notas.length} anotação(ões)</p>` + partes.join("");
+}
+
+if (cadsemEl.bloco) {
+  const irSemana = (dias) => {
+    const base = cadsem.semana || cadsem.dados?.hoje;
+    if (!base) return;
+    const x = new Date(`${base}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + dias);
+    cadsem.semana = x.toISOString().slice(0, 10);
+    cadsem.dia = "";
+    cadernosSemanaCarregar();
+  };
+  document.getElementById("cadsem-ant").addEventListener("click", () => irSemana(-7));
+  document.getElementById("cadsem-prox").addEventListener("click", () => irSemana(7));
+  document.getElementById("cadsem-hoje").addEventListener("click", () => { cadsem.semana = ""; cadsem.dia = ""; cadernosSemanaCarregar(); });
+  cadsemEl.pessoa.addEventListener("change", (ev) => { cadsem.pessoa = ev.target.value; cadsemRender(); });
+  cadsemEl.dia.addEventListener("change", (ev) => { cadsem.dia = ev.target.value; cadsemRender(); });
+  cadsemEl.blocoSel.addEventListener("change", (ev) => { cadsem.bloco = ev.target.value; cadsemRender(); });
+  cadsemEl.contatos.addEventListener("change", (ev) => { cadsem.soContatos = ev.target.checked; cadsemRender(); });
+  let tBusca = null;
+  cadsemEl.busca.addEventListener("input", (ev) => { clearTimeout(tBusca); tBusca = setTimeout(() => { cadsem.busca = ev.target.value; cadsemRender(); }, 200); });
+  cadsemEl.grade.addEventListener("click", (ev) => {
+    const td = ev.target.closest("td[data-pessoa]");
+    if (!td) return;
+    const mesma = cadsem.pessoa === td.dataset.pessoa && cadsem.dia === td.dataset.dia;
+    cadsem.pessoa = mesma ? "" : td.dataset.pessoa;
+    cadsem.dia = mesma ? "" : td.dataset.dia;
+    cadsemEl.pessoa.value = cadsem.pessoa;
+    cadsemEl.dia.value = cadsem.dia;
+    cadsemRender();
+  });
+  cadsemEl.lista.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-abrir-pessoa]");
+    if (!b) return;
+    rotaUi.data = b.dataset.abrirData;
+    rotaUi.pessoa = b.dataset.abrirPessoa;
+    carregarRota().then(() => document.querySelector(".rota-topo").scrollIntoView({ behavior: "smooth", block: "start" })).catch((e) => avisar("⚠ " + e.message, true));
+    carregarPainelRota().catch(() => {});
+  });
+}

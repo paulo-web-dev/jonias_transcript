@@ -2307,3 +2307,18 @@ body:not(.mk-admin) .so-admin-mk { display: none; }
   #modal-caderno-contato input, #modal-caderno-contato select { font-size: 16px; }
   .caderno-nota textarea { font-size: 16px; }
 }
+
+/* Cadernos da semana (painel da Rota, admin) */
+.cadsem-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin: 0.4rem 0 0.7rem; }
+.cadsem-barra input[type=search] { min-width: 16rem; flex: 1 1 16rem; }
+#cadsem-grade td.cadsem-cel { cursor: pointer; }
+#cadsem-grade td.cadsem-cel:hover, #cadsem-grade td.cadsem-ativa { background: rgba(56, 214, 224, 0.12); }
+#cadsem-grade td.cadsem-zero { color: var(--texto-suave); }
+.cadsem-lista { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.8rem; }
+.cadsem-dia { margin: 0.8rem 0 0.1rem; font-size: 0.95rem; }
+.cadsem-nota { border: 1px solid var(--borda-painel); border-radius: 10px; padding: 0.55rem 0.7rem; background: rgba(255, 255, 255, 0.02); }
+.cadsem-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.82rem; }
+.cadsem-cab .chip { font-size: 0.72rem; }
+.cadsem-cab .cadsem-abrir { margin-left: auto; }
+.cadsem-texto { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+.cadsem-lista mark { background: rgba(255, 200, 87, 0.35); color: inherit; border-radius: 3px; }

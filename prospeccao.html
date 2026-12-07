@@ -135,6 +135,25 @@
             <tbody></tbody>
           </table>
         </div>
+        <details class="rota-detalhes" id="cadsem-bloco">
+          <summary class="secao-titulo">📒 Cadernos da semana <span class="texto-suave" id="cadsem-resumo"></span></summary>
+          <p class="texto-suave">O que os vendedores anotaram no caderno do dia da Rota, de segunda a domingo (só leitura). A anotação ligada a um contato também aparece na gaveta dele.</p>
+          <div class="cadsem-barra">
+            <button type="button" class="btn-mini" id="cadsem-ant" title="semana anterior">‹</button>
+            <strong id="cadsem-semana">—</strong>
+            <button type="button" class="btn-mini" id="cadsem-prox" title="semana seguinte">›</button>
+            <button type="button" class="btn-mini" id="cadsem-hoje">esta semana</button>
+            <select id="cadsem-pessoa" class="campo-select" title="vendedor"></select>
+            <select id="cadsem-dia" class="campo-select" title="dia"></select>
+            <select id="cadsem-bloco-sel" class="campo-select" title="bloco da rota em que estava o item da anotação"></select>
+            <input type="search" id="cadsem-busca" class="campo-select" placeholder="buscar no texto, órgão, município, contato…" autocomplete="off" />
+            <label class="trab-flag"><input type="checkbox" id="cadsem-contatos" /> só com contato criado</label>
+          </div>
+          <div class="tabela-scroll">
+            <table class="tabela-metricas" id="cadsem-grade"><thead></thead><tbody></tbody></table>
+          </div>
+          <div id="cadsem-lista" class="cadsem-lista"></div>
+        </details>
         <details class="rota-detalhes">
           <summary class="secao-titulo">Estoque por regional <span class="texto-suave" id="rota-estoque-legenda"></span></summary>
           <div class="tabela-scroll">

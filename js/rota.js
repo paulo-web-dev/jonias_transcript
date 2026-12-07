@@ -305,6 +305,7 @@ async function carregarPainelRota() {
   renderizarPainelRota(p);
   if (!rotaUi.tipos) await carregarTiposRota();
   if (!rotaUi.feriadosLidos) { rotaUi.feriadosLidos = true; await carregarFeriados(); }
+  if (typeof cadernosSemanaCarregar === "function" && !cadsemLido()) cadernosSemanaCarregar(); // Cadernos da semana (js/caderno.js)
 }
 
 function renderizarPainelRota(p) {
