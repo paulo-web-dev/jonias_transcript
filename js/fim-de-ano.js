@@ -35,6 +35,9 @@ async function carregar() {
 
 // dois blocos (migração 48): de blocos.desde a blocos.ate a célula do plano não vale
 const emBlocos = (dt) => { const b = estado.dados.blocos; return !!b && dt >= b.desde && dt <= b.ate; };
+// Agenda 2027 (migração 50): de agenda.desde a agenda.ate só os vendedores da lista têm rota
+const emAgenda = (dt) => { const a = estado.dados.agenda; return !!a && dt >= a.desde && dt <= a.ate; };
+const celAgenda = (vid) => (estado.dados.agenda.pessoas.includes(vid) ? `<span class="fa-chip fa-chip-bloco">Agenda 2027 · ${estado.dados.agenda.cota}</span>` : `<span class="texto-suave">sem rota</span>`);
 const textoBlocos = () => estado.dados.blocos.blocos.map((b) => `${b.cota} ${b.nome} (${b.publico})`).join(" + ");
 
 function render() {
@@ -171,9 +174,9 @@ function renderPlano() {
       const c = cel && porTipo.get(cel.tipoId);
       const r = d.rotas[`${v.id}|${dt}`];
       return `<div class="fa-dia-card ${dt === d.hoje ? "fa-hoje" : ""}"><small>${diaSemana(dt)} ${dataBr(dt)}${dt === d.hoje ? " · hoje" : ""}${r ? ` · <a href="/prospeccao#rota?data=${dt}">abrir a rota ›</a>` : ""}</small>
-        ${emBlocos(dt) ? d.blocos.blocos.map((b) => `<span class="fa-chip fa-chip-bloco">${b.cota} · ${escapeHtml(b.nome)}</span><small>${escapeHtml(b.publico)}</small>`).join("")
+        ${emAgenda(dt) ? celAgenda(v.id) : emBlocos(dt) ? d.blocos.blocos.map((b) => `<span class="fa-chip fa-chip-bloco">${b.cota} · ${escapeHtml(b.nome)}</span><small>${escapeHtml(b.publico)}</small>`).join("")
           : c ? `<span class="fa-chip" style="background:${corDe(c.tipoId)}">${escapeHtml(c.curso)}</span><small>${escapeHtml(c.setor)}${c.turma ? ` · turma ${dataBr(c.turma)}` : ""}</small>` : "<small>—</small>"}
-        ${r ? `<small>obrigatórias ${inteiro(r.feitas)}/${inteiro(r.base)}${r.extra ? ` · Extra ${inteiro(r.extraFeitas)}/${inteiro(r.extra)}` : ""} · órgãos novos ${inteiro(r.novosFeitos)}/${inteiro(r.novos)}</small>` : ""}</div>`;
+        ${r && emAgenda(dt) ? `<small>obrigatórias ${inteiro(r.feitas)}/${inteiro(r.base)}</small>` : r ? `<small>obrigatórias ${inteiro(r.feitas)}/${inteiro(r.base)}${r.extra ? ` · Extra ${inteiro(r.extraFeitas)}/${inteiro(r.extra)}` : ""} · órgãos novos ${inteiro(r.novosFeitos)}/${inteiro(r.novos)}</small>` : ""}</div>`;
     }).join("")}</div>`;
     return;
   }
@@ -182,6 +185,10 @@ function renderPlano() {
   const linhas = d.vendedores.map((v) => `<tr><td class="fa-vend">${escapeHtml(v.nome)}</td>${d.datas.map((dt) => {
     const cel = d.celulas[`${v.id}|${dt}`];
     const r = d.rotas[`${v.id}|${dt}`];
+    if (emAgenda(dt)) {
+      return `<td class="fa-cel fa-blocos ${dt === d.hoje ? "fa-hoje" : ""}" title="Agenda 2027 — o curso do dia não vale neste período">` +
+        celAgenda(v.id) + (r ? `<span class="fa-rota">${inteiro(r.feitas)}/${inteiro(r.base)}</span>` : "") + "</td>";
+    }
     if (emBlocos(dt)) {
       return `<td class="fa-cel fa-blocos ${dt === d.hoje ? "fa-hoje" : ""}" title="${escapeHtml(textoBlocos())} — o curso do dia não vale neste período">` +
         `<span class="fa-chip fa-chip-bloco">2 × 25</span>` + (r ? `<span class="fa-rota">${inteiro(r.feitas)}/${inteiro(r.base)} · N ${inteiro(r.novosFeitos)}/${inteiro(r.novos)}</span>` : "") + "</td>";
@@ -197,6 +204,7 @@ function renderPlano() {
   alvo.innerHTML = `<div class="fa-grade-wrap"><table class="fa-grade"><thead>${cab}</thead><tbody>${linhas}</tbody></table></div>`;
   document.getElementById("fa-rodape").textContent = "Cada célula mostra os cursos com captação aberta no dia. Borda tracejada = ajustada à mão (\"Gerar rascunho\" não a altera). " +
     "Embaixo da célula: rota gerada, com feitas/obrigatórias e órgãos novos feitos/oferecidos." +
+    (d.agenda ? ` "Agenda 2027" (${ddmm(d.agenda.desde)}–${ddmm(d.agenda.ate)}): ${d.agenda.cota} por dia, todas as abas, só para os vendedores marcados; os outros ficam sem rota.` : "") +
     (d.blocos ? ` \"2 × 25\" (${ddmm(d.blocos.desde)}–${ddmm(d.blocos.ate)}): ${textoBlocos()}; o curso do dia não vale e a célula não é editável.` : "");
 }
 

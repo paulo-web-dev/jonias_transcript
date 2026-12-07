@@ -76,7 +76,7 @@ aula-ai/
 ├── prospeccao.js    # prospecção ativa: importação, tela de trabalho, carteiras, gerencial
 ├── cruzamento.js    # Fase 4: CDR × prospecção/Omie/matrículas (classe por ligação, painéis)
 ├── caderno.js       # CADERNO DO DIA da Rota (migração 49): anotações por vendedor+data, contato novo a partir do item, Cadernos da semana (admin)
-├── rota.js          # Rota do dia: campanha por setor, geração 17h, bloqueio por telefone, baixa CDR/manual, painel
+├── rota.js          # Rota do dia: campanha por setor, geração 17h, bloqueio por telefone, baixa CDR/manual, painel, Agenda 2027 (migração 50)
 ├── feriados.js      # feriados (migração 33): dia útil = seg–sex fora da tabela — Rota, metas e TV
 ├── fimdeano.js      # ROTA FINALIZAÇÃO DE ANO (migração 36): faixas alfabéticas, plano curso×dia, publicar, contador R$ 500 mil
 ├── fim-de-ano.html  # plano (admin, editável) / "ROTA FINALIZAÇÃO DE ANO" (vendedor)  (rota /fim-de-ano)
@@ -253,7 +253,7 @@ igual ao do container que já roda. O `.dockerignore` barra também
 
 Esquema versionado por `PRAGMA user_version` (migrações em `db.js`, uma transação
 por versão; a migração 1 é o baseline idempotente — bancos novos e antigos passam
-pelo mesmo caminho). Versão atual: **49**. Migração que recria tabela referenciada
+pelo mesmo caminho). Versão atual: **50**. Migração que recria tabela referenciada
 por outras (`importacoes`, na 20 e na 43) é marcada com `desligarFk`: o runner desliga
 `foreign_keys` fora da transação, confere `foreign_key_check` ao fim e religa.
 
@@ -2193,6 +2193,32 @@ alfabéticas valem nos dois blocos. Medição: `scripts/diagnostico-imersao.js`
   mostra os dois blocos no lugar do curso antigo. O progresso não mostra a
   Extra quando a rota não tem. `PUT /api/fim-de-ano/plano` numa data do
   período → 400 (antes, a célula mudava e refazia a rota à toa).
+
+### ✅ Agenda 2027 na Rota (2026-12-07, migração 50)
+Decisões do usuário (07/12): os dois blocos da Imersão (migração 48) acabam em
+**07/12** (`fim_ano_blocos.ate`), sem esperar 15/12. De **08/12 a 17/12** só
+**Eduardo e Agnes** têm rota: campanha "Agenda 2027", **50 por dia**, tipo
+NOVO "Agenda 2027" com **todas as abas da base menos a "Planilha de
+Oportunidades" do PR** (o log da migração diz quantos telefones livres ela
+teria), cada um na **própria faixa** (depois de 15/12, a do último dia do
+plano). **Só entra telefone SEM ligação de saída no CDR de 07/11 a 07/12**,
+qualquer ramal (`bloqueiosAgenda` em rota.js: janela fixa + números da rota
+de 07/12 + o que já entrou em rota da agenda, em qualquer data; nenhum outro
+bloqueio, nada por contato). **Rota curta é aceita** (vai até onde o estoque
+der). Sem Rota Extra, sem órgãos novos, sem herança/encaixe. Bianca e
+Frederico **sem rota** (faixa e cota de fim de ano continuam; no prêmio, "sem
+rota" segue neutro). Config em `configuracoes.agenda_2027` (`fimDeAno.agendaEm`,
+`datasDaAgenda` — gerada de uma vez pelo `garantirRotas`); `participantes(data)`
+devolve só os vendedores da lista. A migração descarta as rotas de 08/12 a
+17/12 sem baixa (o boot gera as da agenda); a de 07/12 fica. Tela: na rota da
+agenda a coluna "Setor da fila" vira **SETOR**, com o setor (aba) do contato em
+destaque, e o texto fixo explica a regra; `/fim-de-ano` mostra "Agenda 2027 ·
+50" ou "sem rota" nas células do período e recusa ajuste de célula (400). A
+venda da Imersão vira matrícula na Unyflex (contador e cotas normais).
+Conferido numa cópia com saídas falsas no CDR (206 números da faixa dos dois
+na janela): 8 dias × 2 rotas de 50, nenhum número da janela, nenhum da rota de
+07/12, nenhum repetido no período, nenhum fora da faixa, nenhuma linha da
+Planilha de Oportunidades, Bianca/Frederico/Renato sem rota.
 
 ### ✅ Caderno do dia na Rota (2026-12-01, migração 49; fase 2 em 2026-12-07)
 Origem: o Frederico pegou 3 contatos numa ligação e não tinha onde registrar;

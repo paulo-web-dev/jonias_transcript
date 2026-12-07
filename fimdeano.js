@@ -221,6 +221,7 @@ function ajustarCelula({ pessoaId, data, tipoId }, usuarioId) {
   if (!vendedores().some((p) => p.id === pessoaId)) throw erro("Vendedor fora do plano.", 404);
   if (!RE_DATA.test(String(data || "")) || data < INICIO || data > FIM || !diaUtil(data)) throw erro("Data fora do plano (dias úteis de 11/11 a 15/12).");
   if (!temFaixa(pessoaId, data)) throw erro("O vendedor não tem faixa vigente nesta data (fora do plano).");
+  if (agendaEm(data)) throw erro("Neste dia a rota é a da Agenda 2027: o curso do dia não vale.");
   if (blocosEm(data)) throw erro("Neste dia a rota é a dos dois blocos (Imersão Executiva + Agenda 1º trimestre): o curso do dia não vale.");
   const c = cursoDoTipo(tipoId);
   if (!c || c.papel === "novos") throw erro("Curso inválido.");
@@ -337,6 +338,23 @@ function refazerFuturas(desde, usuarioId) {
 // Telefone ligado nos últimos `janelaDias` (qualquer tipo) não entra; número
 // que aparece em aba de PREFEITURA não entra no bloco de câmaras. As células do
 // plano ficam no banco e não são lidas nesse período. null = fora do período.
+// AGENDA 2027 (migração 50, decisões do usuário, 2026-12-07): de 08/12 a
+// 17/12 só os vendedores da lista têm rota — 50 por dia de TODAS as abas
+// (menos a "Planilha de Oportunidades"), na própria faixa, só telefone SEM
+// ligação de saída no CDR da janela (07/11–07/12); rota curta é aceita. Quem
+// não está na lista fica sem rota (faixa e cota continuam). Não depende do
+// plano publicado. `configuracoes.agenda_2027` = {desde, ate, tipoId, cota,
+// pessoas, cdrDe, cdrAte}.
+function agendaConfig() { const v = config("agenda_2027"); return v ? JSON.parse(v) : null; }
+function agendaEm(data) { const c = agendaConfig(); return c && data >= c.desde && data <= c.ate ? c : null; }
+// dias úteis da agenda de hoje em diante (gerados de uma vez, como o período do plano)
+function datasDaAgenda() {
+  const c = agendaConfig();
+  if (!c) return [];
+  const hoje = hojeBrasilia();
+  return hoje > c.ate ? [] : diasUteis(hoje > c.desde ? hoje : c.desde, c.ate);
+}
+
 function blocosEm(data) {
   const v = config("fim_ano_blocos");
   if (!v || !publicadoEm()) return null;
@@ -401,6 +419,8 @@ function planoCompleto(admin, pessoaId = null) {
     // dois blocos (migração 48): dias em que a célula do plano não vale
     blocos: (() => { const v = publicado && config("fim_ano_blocos"); if (!v) return null;
       const c = JSON.parse(v); return { desde: c.desde, ate: c.ate, blocos: c.blocos.map((b) => ({ nome: b.nome, cota: b.cota, publico: b.publico })), ofertaOrgaos: c.ofertaOrgaos }; })(),
+    // Agenda 2027 (migração 50): dias em que a célula do plano não vale
+    agenda: (() => { const c = agendaConfig(); return c ? { desde: c.desde, ate: c.ate, cota: c.cota, pessoas: c.pessoas } : null; })(),
     estoque: admin ? Object.fromEntries(estoques(pessoas, lista)) : null,
     problemasFaixas: admin ? cacheFaixas.problemas : [],
   };
@@ -490,5 +510,5 @@ function ligarContador(ativo) {
 
 module.exports = {
   INICIO, FIM, NOVOS_POR_DIA, diasUteis, faixasVigentes, municipiosDaFaixa, vendedores, cursos, cursoDoTipo, tipoNovos, abertos,
-  blocosEm, temFaixa, ofertaOrgao, gerarRascunho, ajustarCelula, publicar, datasDoPeriodo, refazerFuturas, planoDoDia, planoCompleto, publicadoEm, contador, ligarContador, ligarCotas, normNome,
+  blocosEm, agendaEm, datasDaAgenda, temFaixa, ofertaOrgao, gerarRascunho, ajustarCelula, publicar, datasDoPeriodo, refazerFuturas, planoDoDia, planoCompleto, publicadoEm, contador, ligarContador, ligarCotas, normNome,
 };

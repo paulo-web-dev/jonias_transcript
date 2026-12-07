@@ -2534,6 +2534,89 @@ const MIGRACOES = [
     `);
     console.log("migração 49: caderno do dia da Rota (caderno_notas, caderno_contatos).");
   },
+
+  // 50 — AGENDA 2027 (decisões do usuário, 2026-12-07): os dois blocos da
+  // Imersão (migração 48) acabam em 07/12. De 08/12 a 17/12 só EDUARDO e AGNES
+  // têm rota: 50 por dia, campanha "Agenda 2027", TODAS as abas da base menos a
+  // "Planilha de Oportunidades" do PR, na própria faixa, só telefone SEM
+  // ligação de saída no CDR de 07/11 a 07/12 (qualquer ramal); rota curta é
+  // aceita (vai até onde o estoque der). Bianca e Frederico ficam sem rota
+  // (faixa e cota continuam). Cria o tipo "Agenda 2027" (cota 50) e
+  // `configuracoes.agenda_2027`, fecha `fim_ano_blocos` na véspera e APAGA as
+  // rotas de 08/12 a 17/12 sem nenhuma baixa (o boot gera de novo). A rota de
+  // 07/12 fica. Tipos, campanhas, plano, faixas e histórico intocados.
+  () => {
+    const DESDE = "2026-12-08", ATE = "2026-12-17", CDR_DE = "2026-11-07", CDR_ATE = "2026-12-07", COTA = 50;
+    const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const somar = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const desde = hoje < DESDE ? DESDE : somar(hoje, 1);
+    if (desde > ATE) { console.log(`migração 50: hoje ${hoje} — o período da Agenda 2027 (até ${ATE}) já passou; nada feito.`); return; }
+    const norm = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+    const pessoa = (nome) => {
+      const r = db.prepare("SELECT id, nome FROM pessoas WHERE tipo = 'consultor' AND ativo = 1 AND nome = ?").get(nome);
+      if (!r) throw new Error(`migração 50: consultor ativo "${nome}" não encontrado — abortada`);
+      return r;
+    };
+    const vendedores = [pessoa("Eduardo"), pessoa("Agnes")];
+    const ehOport = (a) => a.uf === "PR" && norm(a.setor).includes("PLANILHA DE OPORTUNIDADES");
+    const abas = db.prepare("SELECT DISTINCT uf, setor FROM contatos_ativo WHERE COALESCE(origem, 'planilha') <> 'orgaos_novos' ORDER BY uf, setor").all();
+    const setores = abas.filter((a) => !ehOport(a));
+    const oport = abas.filter(ehOport);
+    if (setores.length < 40) throw new Error(`migração 50: só ${setores.length} aba(s) na base — abortada`);
+    if (db.prepare("SELECT 1 FROM rota_tipos WHERE nome = 'Agenda 2027'").get()) throw new Error('migração 50: já existe tipo de rota "Agenda 2027" — abortada');
+    const agora = new Date().toISOString();
+    const tipoId = Number(db.prepare("INSERT INTO rota_tipos (nome, setores_json, cota, ativo, turmas_json, criado_em) VALUES ('Agenda 2027', ?, ?, 1, '[]', ?)")
+      .run(JSON.stringify(setores.map((a) => ({ uf: a.uf, setor: a.setor }))), COTA, agora).lastInsertRowid);
+    const cfg = { desde, ate: ATE, tipoId, cota: COTA, pessoas: vendedores.map((v) => v.id), cdrDe: CDR_DE, cdrAte: CDR_ATE };
+    const upsert = db.prepare("INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor");
+    upsert.run("agenda_2027", JSON.stringify(cfg));
+    // os dois blocos da Imersão acabam na véspera da agenda
+    const blocosV = db.prepare("SELECT valor FROM configuracoes WHERE chave = 'fim_ano_blocos'").get()?.valor;
+    if (blocosV) {
+      const b = JSON.parse(blocosV);
+      const fim = somar(desde, -1);
+      if (b.ate > fim) { b.ate = fim; upsert.run("fim_ano_blocos", JSON.stringify(b)); }
+    }
+    const comBaixa = db.prepare(
+      `SELECT p.nome, r.data FROM rotas r JOIN pessoas p ON p.id = r.pessoa_id WHERE r.data BETWEEN ? AND ?
+         AND EXISTS (SELECT 1 FROM rota_itens i WHERE i.rota_id = r.id AND i.baixa_metodo IS NOT NULL) ORDER BY r.data, p.nome`).all(desde, ATE);
+    const porPessoa = db.prepare(
+      `SELECT p.nome, COUNT(*) n FROM rotas r JOIN pessoas p ON p.id = r.pessoa_id WHERE r.data BETWEEN ? AND ?
+         AND NOT EXISTS (SELECT 1 FROM rota_itens i WHERE i.rota_id = r.id AND i.baixa_metodo IS NOT NULL) GROUP BY p.nome ORDER BY p.nome`).all(desde, ATE);
+    const descartadas = db.prepare(
+      `DELETE FROM rotas WHERE data BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM rota_itens i WHERE i.rota_id = rotas.id AND i.baixa_metodo IS NOT NULL)`
+    ).run(desde, ATE).changes;
+    // à parte (pedido do usuário): quantos telefones livres a "Planilha de Oportunidades" teria
+    const chave = (t) => {
+      let n = String(t || "").replace(/\D/g, "").replace(/^0+/, "");
+      if (n.length > 11 && n.startsWith("55")) n = n.slice(2);
+      if (n.length < 10) return null;
+      const r = n.slice(2);
+      return n.slice(0, 2) + (r.length === 9 && r[0] === "9" ? r.slice(1) : r);
+    };
+    const ligados = new Set(db.prepare(`SELECT DISTINCT COALESCE(numero_externo, numero_b) n FROM ligacoes WHERE sentido = 'S' AND data_hora BETWEEN ? AND ?`)
+      .all(`${CDR_DE}T00:00:00`, `${CDR_ATE}T23:59:59`).map((r) => chave(r.n)).filter(Boolean));
+    const aptos = `telefone_valido = 1 AND telefone IS NOT NULL AND COALESCE(contato_inexistente, 0) = 0 AND COALESCE(linha_oculta, 0) = 0 AND codigo_ibge IS NOT NULL`;
+    let oportTxt = "aba não encontrada";
+    if (oport.length) {
+      const nums = new Set();
+      for (const a of oport) for (const r of db.prepare(`SELECT telefone FROM contatos_ativo WHERE uf = ? AND setor = ? AND ${aptos}`).all(a.uf, a.setor)) { const k = chave(r.telefone); if (k) nums.add(k); }
+      const outros = new Set();
+      for (const r of db.prepare(`SELECT uf, setor, telefone FROM contatos_ativo WHERE ${aptos} AND COALESCE(origem, 'planilha') <> 'orgaos_novos'`).all()) {
+        if (ehOport(r)) continue;
+        const k = chave(r.telefone); if (k) outros.add(k);
+      }
+      const livres = [...nums].filter((k) => !ligados.has(k));
+      oportTxt = `"${oport.map((a) => a.setor).join('", "')}": ${nums.size} telefone(s), ${livres.length} livre(s) na janela do CDR, ` +
+        `${livres.filter((k) => !outros.has(k)).length} deles só nessa aba (os outros já estão em alguma aba da agenda)`;
+    }
+    console.log(`migração 50: Agenda 2027 de ${desde} a ${ATE} (hoje ${hoje}) — ${vendedores.map((v) => v.nome).join(" e ")}, ${COTA} por dia; ` +
+      `tipo #${tipoId} "Agenda 2027" com ${setores.length} abas (todas menos a Planilha de Oportunidades); exclui telefone com saída no CDR de ${CDR_DE} a ${CDR_ATE} ` +
+      `(${ligados.size} número(s) na janela agora); dois blocos da Imersão encerrados em ${somar(desde, -1)}.`);
+    console.log(`migração 50: ${descartadas} rota(s) de ${desde} a ${ATE} sem baixa descartada(s) (${porPessoa.map((r) => `${r.nome} ${r.n}`).join(", ") || "nenhuma"}) — o boot gera as da agenda` +
+      (comBaixa.length ? `; ⚠ mantidas por ter baixa: ${comBaixa.map((r) => `${r.nome} ${r.data}`).join(", ")}` : ""));
+    console.log(`migração 50: Planilha de Oportunidades (fora da agenda) — ${oportTxt}.`);
+  },
 ];
 
 // Migração marcada com `desligarFk` recria uma tabela referenciada por outras:

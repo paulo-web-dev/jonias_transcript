@@ -2322,3 +2322,8 @@ body:not(.mk-admin) .so-admin-mk { display: none; }
 .cadsem-cab .cadsem-abrir { margin-left: auto; }
 .cadsem-texto { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
 .cadsem-lista mark { background: rgba(255, 200, 87, 0.35); color: inherit; border-radius: 3px; }
+
+/* Agenda 2027 (migração 50): o setor do contato em destaque na linha da rota */
+col.c-rota-setor { width: 210px; }
+.rota-setor-destaque { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
+  font-weight: 700; font-size: 0.82rem; padding: 0.1rem 0.55rem; border-radius: 6px; color: #0b0e17; background: var(--acento-2, #38d6e0); }

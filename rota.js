@@ -343,6 +343,24 @@ function participantes(data) {
   const ativos = new Map(db.prepare("SELECT id, nome FROM pessoas WHERE tipo = 'consultor' AND ativo = 1").all().map((p) => [p.id, p]));
   const proprias = campanhasProprias(data);
   const lista = [];
+  // AGENDA 2027 (migração 50): só os vendedores da lista, com a campanha
+  // própria deles (o id da campanha vai na rota), fila = o tipo da agenda, a
+  // faixa do vendedor (depois de 15/12, a do último dia do plano), sem órgãos
+  // novos nem Rota Extra. Ninguém mais tem rota nesses dias.
+  const agenda = fimDeAno.agendaEm(data);
+  if (agenda) {
+    const diaFaixa = data > fimDeAno.FIM ? fimDeAno.FIM : data;
+    for (const pid of agenda.pessoas) {
+      const p = ativos.get(pid), c = proprias.get(pid);
+      const municipios = p && fimDeAno.municipiosDaFaixa(pid, diaFaixa);
+      if (!p || !c || !municipios?.size) { console.warn(`rota ${data}: agenda 2027 — vendedor ${p?.nome || pid} sem ${!p ? "cadastro ativo" : !c ? "campanha própria" : "faixa"}, sem rota`); continue; }
+      lista.push({
+        pessoa: { id: p.id, nome: p.nome, regionais: null, municipios, orgaosNovos: false },
+        campanha: { ...c, tipoId: agenda.tipoId, fila: [{ id: agenda.tipoId }], nome: "Agenda 2027", modo: "prioridade", plano: true, agenda },
+      });
+    }
+    return lista;
+  }
   for (const [pid, c] of proprias) {
     const p = ativos.get(pid);
     if (!p || !c?.tipoId) continue;
@@ -500,13 +518,13 @@ function fasesDaFila(campanha, data, cache = new Map(), bloco = null) {
     const semPref = !!(bloco?.semPrefeitura && id === bloco.tipoId);
     // janela do complemento (tipo que não é o do bloco): `janelaComplementoDias`, se definida
     const janela = bloco ? (id === bloco.tipoId ? bloco.janelaDias : bloco.janelaComplementoDias ?? bloco.janelaDias) || 0 : 0;
-    const k = bloco ? `${id}|j${janela}|${semPref ? "sp" : ""}` : id;
+    const k = campanha.agenda ? `agenda|${id}` : bloco ? `${id}|j${janela}|${semPref ? "sp" : ""}` : id;
     if (!cache.has(k)) {
       const tipo = lerTipo(id);
       if (!tipo || !tipo.ativo) console.warn(`rota: tipo ${tipo ? `"${tipo.nome}"` : id} da fila está inativo/inexistente — pulado`);
       let fase = null;
       if (tipo && tipo.ativo) {
-        const bloqueados = bloqueiosPara(data, tipo.id);
+        const bloqueados = campanha.agenda ? bloqueiosAgenda(campanha.agenda, tipo.id) : bloqueiosPara(data, tipo.id);
         if (janela) for (const [v, m] of telefonesNaJanela(data, janela)) if (!bloqueados.telefones.has(v)) bloqueados.telefones.set(v, m);
         let candidatos = carregarCandidatos(tipo.setores);
         if (semPref) { const pm = chavesDePrefeitura(); candidatos = candidatos.filter((c) => !pm.has(c.chave)); }
@@ -540,6 +558,28 @@ function telefonesNaJanela(data, dias) {
     `SELECT DISTINCT COALESCE(numero_externo, numero_b) n FROM ligacoes WHERE sentido = 'S' AND data_hora >= ? AND data_hora < ?`
   ).all(`${de}T00:00:00`, `${data}T00:00:00`)) marcar(r.n);
   return mapa;
+}
+
+// AGENDA 2027 (migração 50, decisão do usuário, 2026-12-07): bloqueado = o
+// telefone com ligação de SAÍDA no CDR da janela fixa (cdrDe–cdrAte, qualquer
+// ramal), o que está na rota do último dia da janela (a lista de hoje, cujo
+// CDR pode não ter chegado) e o que já entrou em rota da própria agenda, em
+// qualquer data (o mesmo número não volta). Nada por contato: o resto das
+// regras de bloqueio não vale aqui.
+function bloqueiosAgenda(ag, tipoId) {
+  const telefones = new Map();
+  const marcar = (t, motivo) => {
+    const n = normalizarNumero(t);
+    if (n.length < 10) return;
+    for (const v of variantes(n)) if (!telefones.has(v)) telefones.set(v, motivo);
+  };
+  for (const r of db.prepare(
+    `SELECT DISTINCT COALESCE(numero_externo, numero_b) n FROM ligacoes WHERE sentido = 'S' AND data_hora BETWEEN ? AND ?`
+  ).all(`${ag.cdrDe}T00:00:00`, `${ag.cdrAte}T23:59:59`)) marcar(r.n, "cdr_janela");
+  for (const r of db.prepare(
+    `SELECT i.telefone FROM rota_itens i JOIN rotas r ON r.id = i.rota_id
+     WHERE (r.data = ? OR COALESCE(i.tipo_id, r.tipo_id) = ?) AND i.telefone <> ''`).all(ag.cdrAte, tipoId)) marcar(r.telefone, "rota_agenda");
+  return { telefones, contatos: new Map() };
 }
 
 // Números (chave) que aparecem em alguma aba de PREFEITURA (qualquer aba sem
@@ -645,7 +685,7 @@ function gerarRotas(data, { usuarioId = null } = {}) {
       const tipoRota = fases[primeira].tipo;
       const cota = bloco ? bloco.cota : tipoRota.cota;
       return { pessoa: p, campanha, bloco, cota, fases, prioridade, porFase, ponto, volta, passo: 0, tipoRota, elegiveis: porFase.reduce((t, f) => t + f.n, 0),
-        itens: [], ultimo: null, restante: cota + (bloco ? 0 : EXTRA_POR_DIA), visitados: new Set(), pool: porFase[ponto.inicio].pool };
+        itens: [], ultimo: null, restante: cota + (bloco || campanha.agenda ? 0 : EXTRA_POR_DIA), visitados: new Set(), pool: porFase[ponto.inicio].pool };
     }).filter(Boolean);
     if (!estados.length) return { data, geradas: 0, itens: 0, motivo: "nenhum tipo ativo na fila" };
 
@@ -664,7 +704,7 @@ function gerarRotas(data, { usuarioId = null } = {}) {
     );
     const encerrado = diaEncerrado();
     for (const s of estados) {
-      if (s.bloco) continue; // dois blocos (migração 48): sem Rota Extra, nada a herdar
+      if (s.bloco || s.campanha.agenda) continue; // dois blocos (migração 48) e agenda 2027 (50): sem Rota Extra, nada a herdar
       const tiposDaFila = new Set(s.fases.map((f) => f.tipo.id));
       for (const c of herdaveis.all(s.pessoa.id, data, encerrado)) {
         const chave = chaveTelefone(c.telefone);
@@ -783,13 +823,14 @@ function gerarRotas(data, { usuarioId = null } = {}) {
     for (const grupo of grupos.values()) {
       const s = grupo[0];
       const blocos = !!s.bloco;
+      const semExtra = blocos || !!s.campanha.agenda;
       const cota = grupo.reduce((t, x) => t + x.cota, 0);
       const doDia = grupo.flatMap((x) => x.itens);
       const setores = [...new Map(grupo.flatMap((x) => JSON.parse(setoresFila(x))).map((x) => [`${x.tipoId}|${x.uf}|${x.setor}`, x])).values()];
       const rotaId = insRota.run(s.pessoa.id, data, s.campanha.id, blocos ? s.bloco.tipoId : s.tipoRota.id, JSON.stringify(setores), cota,
-        grupo.reduce((t, x) => t + x.elegiveis, 0), agora, usuarioId, s.ponto.ciclo, s.ponteiro, s.concluiu, blocos ? 0 : EXTRA_POR_DIA).lastInsertRowid;
+        grupo.reduce((t, x) => t + x.elegiveis, 0), agora, usuarioId, s.ponto.ciclo, s.ponteiro, s.concluiu, semExtra ? 0 : EXTRA_POR_DIA).lastInsertRowid;
       // depois da cota, extra (opcional) — com dois blocos não há extra
-      doDia.forEach((c, i) => insItem.run(rotaId, c.id, i + 1, c.telefone, c.setor, c.codigo, c.tipoId, !blocos && i >= cota ? 1 : 0, c.origem ?? null));
+      doDia.forEach((c, i) => insItem.run(rotaId, c.id, i + 1, c.telefone, c.setor, c.codigo, c.tipoId, !semExtra && i >= cota ? 1 : 0, c.origem ?? null));
       // órgãos novos: posições 1001…, extra = 2 (fora das obrigatórias, da Extra, da TV e do prêmio)
       const novos = grupo.flatMap((x) => x.novos || []);
       novos.forEach((c, i) => insItem.run(rotaId, c.id, 1001 + i, c.telefone || "", c.setor, c.codigo, c.tipoId, 2, null));
@@ -816,7 +857,8 @@ function garantirRotas() {
   // ROTA FINALIZAÇÃO DE ANO (2026-11-10): com o plano publicado, o período
   // inteiro (dias úteis de hoje a 15/12) é gerado de uma vez, em ordem — não
   // só a antecedência
-  const datas = [...new Set([...datasDevidas(), ...fimDeAno.datasDoPeriodo()])].sort();
+  // AGENDA 2027 (migração 50): também os dias úteis da agenda, de uma vez
+  const datas = [...new Set([...datasDevidas(), ...fimDeAno.datasDoPeriodo(), ...fimDeAno.datasDaAgenda()])].sort();
   for (const d of datas) {
     try {
       const r = gerarRotas(d);
@@ -1073,7 +1115,7 @@ function rotaDoDia({ data, pessoaId }, usuario, escopo) {
   };
   const rota = pessoaId
     ? db.prepare(
-        `SELECT r.id, r.pessoa_id pessoaId, p.nome, r.data, r.cota, r.elegiveis, r.gerada_em geradaEm, t.nome tipo, r.setores_json, r.campanha_id campanhaId, r.extra
+        `SELECT r.id, r.pessoa_id pessoaId, p.nome, r.data, r.cota, r.elegiveis, r.gerada_em geradaEm, t.nome tipo, r.setores_json, r.campanha_id campanhaId, r.extra, r.tipo_id tipoId
          FROM rotas r JOIN pessoas p ON p.id = r.pessoa_id JOIN rota_tipos t ON t.id = r.tipo_id
          WHERE r.pessoa_id = ? AND r.data = ?`).get(Number(pessoaId), data)
     : null;
@@ -1086,7 +1128,14 @@ function rotaDoDia({ data, pessoaId }, usuario, escopo) {
   // da rota), em ordem de data — a tela destaca a próxima a partir da data da rota
   const camp = comFila(db.prepare(`${SQL_CAMPANHA} WHERE c.id = ?`).get(rota.campanhaId));
   const turmas = new Map();
-  if (camp?.modo === "plano") {
+  // Agenda 2027 (migração 50): a célula do plano não vale; o setor de cada linha é o que importa
+  const ag = fimDeAno.agendaEm(rota.data);
+  rota.agenda = ag && rota.tipoId === ag.tipoId ? { cota: ag.cota, desde: ag.desde, ate: ag.ate, cdrDe: ag.cdrDe, cdrAte: ag.cdrAte } : null;
+  if (rota.agenda) {
+    rota.planoCurso = { curso: "Agenda 2027", turma: null, setor: "todos os setores — o da linha" };
+    rota.finalizacaoDeAno = true;
+    rota.blocos = null;
+  } else if (camp?.modo === "plano") {
     // fim de ano: o curso do dia (plano) primeiro, depois os cursos dos itens que completaram a cota
     // dois blocos (migração 48): os blocos no lugar do curso do dia (as células do plano não valem)
     const blocosDia = fimDeAno.blocosEm(rota.data);

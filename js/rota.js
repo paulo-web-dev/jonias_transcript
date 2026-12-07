@@ -25,7 +25,9 @@ const horaDe = (iso) => (iso ? String(iso).slice(11, 16) : "");
 function colunasDaRota(base) {
   const i = base.findIndex((c) => c.campo === "municipioNome");
   return [...base.slice(0, i + 1), { campo: "rotaBaixa", render: renderBaixa },
-    { campo: "rotaTipo", render: (o) => (o.rotaTipo ? `<span class="rota-tipo-chip" title="setor da fila de onde veio esta linha">${escapeHtml(o.rotaTipo)}</span>` : "") },
+    { campo: "rotaTipo", render: (o) => (!o.rotaTipo ? "" : o.rotaSetorDestaque
+      ? `<span class="rota-setor-destaque" title="Agenda 2027: ofereça a agenda de 2027 a ESTE setor">${escapeHtml(o.rotaTipo)}</span>`
+      : `<span class="rota-tipo-chip" title="setor da fila de onde veio esta linha">${escapeHtml(o.rotaTipo)}</span>`) },
     ...base.slice(i + 1)];
 }
 
@@ -44,14 +46,15 @@ function ajustarCabecalhoRota(ativo) {
   const thTipo = document.createElement("th");
   thTipo.className = "so-rota";
   thTipo.dataset.ordem = "rotaTipo";
-  thTipo.title = "setor da fila de onde veio a linha (a rota completa a cota com o próximo setor da fila)";
-  thTipo.textContent = "Setor da fila";
+  const agenda = !!rotaUi.dados?.rota?.agenda;
+  thTipo.title = agenda ? "Agenda 2027: o setor (aba) do contato — é a ele que se oferece a agenda de 2027" : "setor da fila de onde veio a linha (a rota completa a cota com o próximo setor da fila)";
+  thTipo.textContent = agenda ? "SETOR" : "Setor da fila";
   th.after(thTipo);
   const col = document.createElement("col");
   col.className = "c-baixa so-rota";
   cg.children[2].after(col);
   const colTipo = document.createElement("col");
-  colTipo.className = "c-rota-tipo so-rota";
+  colTipo.className = `c-rota-tipo so-rota${agenda ? " c-rota-setor" : ""}`;
   col.after(colTipo);
 }
 
@@ -145,6 +148,7 @@ async function carregarRota({ manter = false } = {}) {
   rotaUi.data = d.data;
   if (d.rota) rotaUi.pessoa = String(d.rota.pessoaId);
   renderizarCabecalhoRota(d);
+  if (trab.modo === "rota") ajustarCabecalhoRota(true); // título da coluna: "SETOR" na Agenda 2027, "Setor da fila" no resto
   if (typeof cadernoCarregar === "function") cadernoCarregar(); // caderno do dia (js/caderno.js)
   if (trab.modo !== "rota") return;
   const topo = el.trabScroll.scrollTop, selecionado = trab.selecionado;
@@ -173,8 +177,10 @@ async function carregarRota({ manter = false } = {}) {
       ? `ÓRGÃO NOVO — bloco à parte, não entra nas ${d.rota.cota}.${it.oferta ? ` Ofereça: ${it.oferta.curso}${it.oferta.turma ? ` (turma ${dataBr(it.oferta.turma)})` : ""}.` : ""}${o.telefone ? "" : " Sem telefone: ache o número, preencha na coluna Telefone e dê baixa ao registrar o contato."}`
       : it.extra ? "Rota Extra — opcional: não conta contra você; se não fizer, entra amanhã entre as primeiras da rota"
       : it.origemItemId ? "veio da Rota Extra do dia anterior — a ligação feita naquele dia também vale" : "";
-    const tipoChip = it.extra === 2 ? `Órgão novo${it.oferta ? ` · ${it.oferta.curso}` : ""}` : it.tipoNome || "";
-    Object.assign(o, { rotaItem: it, rotaPosicao: it.posicao, rotaRotulo: rotulo, rotaDica: dica, rotaTipo: tipoChip,
+    // Agenda 2027 (migração 50): a coluna mostra o SETOR do contato, em destaque
+    const agenda = !!d.rota.agenda && it.extra !== 2;
+    const tipoChip = it.extra === 2 ? `Órgão novo${it.oferta ? ` · ${it.oferta.curso}` : ""}` : agenda ? o.setor || it.setor || "" : it.tipoNome || "";
+    Object.assign(o, { rotaItem: it, rotaPosicao: it.posicao, rotaRotulo: rotulo, rotaDica: dica, rotaTipo: tipoChip, rotaSetorDestaque: agenda,
       rotaBaixaOrdem: it.baixaMetodo ? (it.atendida ? 2 : 1) : 0, rotaGrupoInicio: grupo !== anterior });
     anterior = grupo;
   }
@@ -249,6 +255,12 @@ function renderizarCabecalhoRota(d) {
 function textoDicaRota(r) {
   const comum = ` A baixa vem sozinha quando o CDR do PABX é importado (ligação sua para o número, no dia da rota). Falou por WhatsApp ou o número não casou? <strong>dar baixa</strong>
     (ou <kbd>R</kbd>) registra o contato. A tabela funciona como a aba Trabalho: edição, status, marcação <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>, detalhes <kbd>D</kbd>; o caderno ao lado anota (<kbd>A</kbd>) e cria contato novo (<kbd>C</kbd>).`;
+  if (r?.agenda) {
+    return `<strong>Agenda 2027: ${r.cota} ligações obrigatórias por dia</strong>, de todos os setores da sua faixa. ` +
+      `Só entram números que ninguém ligou de ${dataBr(r.agenda.cdrDe)} a ${dataBr(r.agenda.cdrAte)}. <strong>Olhe a coluna SETOR</strong>: é a esse setor que você oferece a agenda de 2027. ` +
+      `<strong>As ${r.cota} contam para a meta e o prêmio</strong>; sem Rota Extra e sem órgãos novos. Se a sua faixa acabar, a rota vem mais curta: fechar o que veio é 100%. ` +
+      `A aba Trabalho é livre.` + comum;
+  }
   if (r?.blocos?.length) {
     let pos = 0;
     const faixas = r.blocos.map((b) => { const de = pos + 1; pos += b.cota; return `<strong>${de}–${pos}: ${escapeHtml(b.nome)}</strong> (${escapeHtml(b.publico)})`; });
